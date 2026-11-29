@@ -1,0 +1,243 @@
+/**
+ ******************************************************************************
+ * @file    stm32f1xx_hal_msp.c
+ * @brief   MSP-Initialisierung (MCU Support Package).
+ *
+ * Hier liegt die Low-Level-Initialisierung, die von der HAL aufgerufen wird:
+ *   HAL_MspInit()             <- HAL_Init()
+ *   HAL_TIM_PWM_MspInit()     <- HAL_TIM_PWM_Init()     (Takt + Pins fuer TIM1)
+ *   HAL_TIM_Encoder_MspInit() <- HAL_TIM_Encoder_Init() (Remap + Pins TIM2/TIM3)
+ *   HAL_I2C_MspInit()         <- HAL_I2C_Init()         (Pins fuer I2C1)
+ *   HAL_CAN_MspInit()         <- HAL_CAN_Init()         (Pins + NVIC fuer CAN1)
+ *
+ * Ohne diese Datei bleiben die GPIO-/Takt-Konfigurationen der HAL-weak-Defaults
+ * leer: TIM1 bekommt keinen Takt und PA8/PA9/PB13/PB14 werden nicht als
+ * Alternate Function geschaltet -> es gaebe keine PWM an den Pins.
+ ******************************************************************************
+ */
+
+#include "stm32f1xx_hal.h"
+
+/**
+ * @brief  Globale MSP-Initialisierung: Takte fuer AFIO/PWR und Debug-Pins.
+ */
+void HAL_MspInit(void)
+{
+    __HAL_RCC_AFIO_CLK_ENABLE();
+    __HAL_RCC_PWR_CLK_ENABLE();
+
+    /* Nur SWD (SWDIO/SWCLK) aktiv lassen, JTAG-Pins PA15/PB3/PB4 als GPIO frei. */
+    __HAL_AFIO_REMAP_SWJ_NOJTAG();
+}
+
+/**
+ * @brief  MSP-Initialisierung fuer die PWM-Kanaele.
+ *         Konfiguriert Takt und Pins fuer die beiden Halbbruecken:
+ *           PA8  -> TIM1_CH1  (High-Side 1)
+ *           PA9  -> TIM1_CH2  (High-Side 2)
+ *           PB13 -> TIM1_CH1N (Low-Side 1)
+ *           PB14 -> TIM1_CH2N (Low-Side 2)
+ */
+void HAL_TIM_PWM_MspInit(TIM_HandleTypeDef *htim)
+{
+    if (htim->Instance == TIM1)
+    {
+        GPIO_InitTypeDef GPIO_InitStruct = {0};
+
+        __HAL_RCC_TIM1_CLK_ENABLE();
+        __HAL_RCC_GPIOA_CLK_ENABLE();
+        __HAL_RCC_GPIOB_CLK_ENABLE();
+
+        /* High-Side: PA8 (CH1), PA9 (CH2) */
+        GPIO_InitStruct.Pin   = GPIO_PIN_8 | GPIO_PIN_9;
+        GPIO_InitStruct.Mode  = GPIO_MODE_AF_PP;
+        GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_HIGH;
+        HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
+
+        /* Low-Side (komplementaer): PB13 (CH1N), PB14 (CH2N) */
+        GPIO_InitStruct.Pin   = GPIO_PIN_13 | GPIO_PIN_14;
+        GPIO_InitStruct.Mode  = GPIO_MODE_AF_PP;
+        GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_HIGH;
+        HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
+    }
+}
+
+/**
+ * @brief  MSP-Deinitialisierung fuer die PWM-Kanaele.
+ */
+void HAL_TIM_PWM_MspDeInit(TIM_HandleTypeDef *htim)
+{
+    if (htim->Instance == TIM1)
+    {
+        __HAL_RCC_TIM1_CLK_DISABLE();
+
+        HAL_GPIO_DeInit(GPIOA, GPIO_PIN_8 | GPIO_PIN_9);
+        HAL_GPIO_DeInit(GPIOB, GPIO_PIN_13 | GPIO_PIN_14);
+    }
+}
+
+/**
+ * @brief  MSP-Initialisierung fuer die beiden Inkrementalgeber.
+ *         Beide Timer werden per Partial-Remap auf kollisionsfreie Pins gelegt:
+ *           TIM2 (Geber 1): CH1 -> PA15, CH2 -> PB3   (Partial-Remap 1)
+ *           TIM3 (Geber 2): CH1 -> PB4,  CH2 -> PB5   (Partial-Remap)
+ *         PA15/PB3/PB4 sind nur nutzbar, weil HAL_MspInit() per
+ *         __HAL_AFIO_REMAP_SWJ_NOJTAG() das JTAG freigibt (SWD bleibt aktiv).
+ *         Die Eingaenge werden als schwebende Eingaenge konfiguriert; bei
+ *         Open-Collector-Gebern GPIO_PULLUP statt GPIO_NOPULL verwenden.
+ */
+void HAL_TIM_Encoder_MspInit(TIM_HandleTypeDef *htim)
+{
+    if (htim->Instance == TIM2)
+    {
+        GPIO_InitTypeDef GPIO_InitStruct = {0};
+
+        __HAL_RCC_TIM2_CLK_ENABLE();
+        __HAL_RCC_GPIOA_CLK_ENABLE();
+        __HAL_RCC_GPIOB_CLK_ENABLE();
+
+        __HAL_AFIO_REMAP_TIM2_PARTIAL_1();
+
+        /* TIM2_CH1 / ETR -> PA15 */
+        GPIO_InitStruct.Pin  = GPIO_PIN_15;
+        GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
+        GPIO_InitStruct.Pull = GPIO_NOPULL;
+        HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
+
+        /* TIM2_CH2 -> PB3 */
+        GPIO_InitStruct.Pin  = GPIO_PIN_3;
+        HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
+    }
+    else if (htim->Instance == TIM3)
+    {
+        GPIO_InitTypeDef GPIO_InitStruct = {0};
+
+        __HAL_RCC_TIM3_CLK_ENABLE();
+        __HAL_RCC_GPIOB_CLK_ENABLE();
+
+        __HAL_AFIO_REMAP_TIM3_PARTIAL();
+
+        /* TIM3_CH1 -> PB4, TIM3_CH2 -> PB5 */
+        GPIO_InitStruct.Pin  = GPIO_PIN_4 | GPIO_PIN_5;
+        GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
+        GPIO_InitStruct.Pull = GPIO_NOPULL;
+        HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
+    }
+}
+
+/**
+ * @brief  MSP-Deinitialisierung fuer die beiden Inkrementalgeber.
+ */
+void HAL_TIM_Encoder_MspDeInit(TIM_HandleTypeDef *htim)
+{
+    if (htim->Instance == TIM2)
+    {
+        __HAL_RCC_TIM2_CLK_DISABLE();
+
+        HAL_GPIO_DeInit(GPIOA, GPIO_PIN_15);
+        HAL_GPIO_DeInit(GPIOB, GPIO_PIN_3);
+    }
+    else if (htim->Instance == TIM3)
+    {
+        __HAL_RCC_TIM3_CLK_DISABLE();
+
+        HAL_GPIO_DeInit(GPIOB, GPIO_PIN_4 | GPIO_PIN_5);
+    }
+}
+
+/**
+ * @brief  MSP-Initialisierung fuer I2C1 (TMP102).
+ *         PB6 -> I2C1_SCL, PB7 -> I2C1_SDA, Open-Drain mit externen Pull-ups.
+ *         Der Treiber arbeitet blockierend (HAL_I2C_Mem_Read/Write), daher
+ *         werden keine I2C-Interrupts in der NVIC freigeschaltet.
+ */
+void HAL_I2C_MspInit(I2C_HandleTypeDef *hi2c)
+{
+    if (hi2c->Instance == I2C1)
+    {
+        GPIO_InitTypeDef GPIO_InitStruct = {0};
+
+        __HAL_RCC_GPIOB_CLK_ENABLE();
+
+        GPIO_InitStruct.Pin   = GPIO_PIN_6 | GPIO_PIN_7;
+        GPIO_InitStruct.Mode  = GPIO_MODE_AF_OD;
+        GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_HIGH;
+        HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
+
+        __HAL_RCC_I2C1_CLK_ENABLE();
+    }
+}
+
+/**
+ * @brief  MSP-Deinitialisierung fuer I2C1.
+ */
+void HAL_I2C_MspDeInit(I2C_HandleTypeDef *hi2c)
+{
+    if (hi2c->Instance == I2C1)
+    {
+        __HAL_RCC_I2C1_CLK_DISABLE();
+
+        HAL_GPIO_DeInit(GPIOB, GPIO_PIN_6 | GPIO_PIN_7);
+    }
+}
+
+/**
+ * @brief  MSP-Initialisierung fuer CAN1 (bxCAN).
+ *         PA11 -> CAN_RX (Eingang, kein AFIO-Remap)
+ *         PA12 -> CAN_TX (Alternate Function Push-Pull)
+ *         Zusaetzlich werden die vier CAN-Interruptvektoren in der NVIC
+ *         freigeschaltet. Die Prioritaet liegt unter der des 10-kHz-
+ *         Stromreglers (ADC1_2, Prio 1).
+ */
+void HAL_CAN_MspInit(CAN_HandleTypeDef *hcan)
+{
+    if (hcan->Instance == CAN1)
+    {
+        GPIO_InitTypeDef GPIO_InitStruct = {0};
+
+        __HAL_RCC_CAN1_CLK_ENABLE();
+        __HAL_RCC_GPIOA_CLK_ENABLE();
+
+        /* CAN_RX: PA11 als Eingang (der Transceiver treibt den Pegel). */
+        GPIO_InitStruct.Pin  = GPIO_PIN_11;
+        GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
+        GPIO_InitStruct.Pull = GPIO_NOPULL;
+        HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
+
+        /* CAN_TX: PA12 als Alternate Function Push-Pull. */
+        GPIO_InitStruct.Pin   = GPIO_PIN_12;
+        GPIO_InitStruct.Mode  = GPIO_MODE_AF_PP;
+        GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_HIGH;
+        HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
+
+        HAL_NVIC_SetPriority(USB_HP_CAN1_TX_IRQn, 2, 0);
+        HAL_NVIC_EnableIRQ(USB_HP_CAN1_TX_IRQn);
+
+        HAL_NVIC_SetPriority(USB_LP_CAN1_RX0_IRQn, 2, 0);
+        HAL_NVIC_EnableIRQ(USB_LP_CAN1_RX0_IRQn);
+
+        HAL_NVIC_SetPriority(CAN1_RX1_IRQn, 2, 0);
+        HAL_NVIC_EnableIRQ(CAN1_RX1_IRQn);
+
+        HAL_NVIC_SetPriority(CAN1_SCE_IRQn, 2, 0);
+        HAL_NVIC_EnableIRQ(CAN1_SCE_IRQn);
+    }
+}
+
+/**
+ * @brief  MSP-Deinitialisierung fuer CAN1.
+ */
+void HAL_CAN_MspDeInit(CAN_HandleTypeDef *hcan)
+{
+    if (hcan->Instance == CAN1)
+    {
+        __HAL_RCC_CAN1_CLK_DISABLE();
+
+        HAL_GPIO_DeInit(GPIOA, GPIO_PIN_11 | GPIO_PIN_12);
+
+        HAL_NVIC_DisableIRQ(USB_HP_CAN1_TX_IRQn);
+        HAL_NVIC_DisableIRQ(USB_LP_CAN1_RX0_IRQn);
+        HAL_NVIC_DisableIRQ(CAN1_RX1_IRQn);
+        HAL_NVIC_DisableIRQ(CAN1_SCE_IRQn);
+    }
+}

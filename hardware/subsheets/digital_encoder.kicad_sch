@@ -5,326 +5,7 @@
 	(uuid "21f87634-295b-450e-b478-fa7453c9a855")
 	(paper "A4")
 	(lib_symbols
-		(symbol "BM107:BAT54SLT1G"
-			(exclude_from_sim no)
-			(in_bom yes)
-			(on_board yes)
-			(in_pos_files yes)
-			(duplicate_pin_numbers_are_jumpers no)
-			(property "Reference" "D"
-				(at 0 6.35 0)
-				(show_name no)
-				(do_not_autoplace no)
-				(effects
-					(font
-						(size 1.27 1.27)
-					)
-				)
-			)
-			(property "Value" "BAT54SLT1G"
-				(at 0 -8.89 0)
-				(show_name no)
-				(do_not_autoplace no)
-				(effects
-					(font
-						(size 1.27 1.27)
-					)
-				)
-			)
-			(property "Footprint" "Package_TO_SOT_SMD:SOT-23"
-				(at 0 -11.43 0)
-				(show_name no)
-				(do_not_autoplace no)
-				(hide yes)
-				(effects
-					(font
-						(size 1.27 1.27)
-					)
-				)
-			)
-			(property "Datasheet" "https://lcsc.com/product-detail/Schottky-Barrier-Diodes-SBD_ON_BAT54SLT1G_BAT54SLT1G_C19726.html"
-				(at 0 -13.97 0)
-				(show_name no)
-				(do_not_autoplace no)
-				(hide yes)
-				(effects
-					(font
-						(size 1.27 1.27)
-					)
-				)
-			)
-			(property "Description" ""
-				(at 0 0 0)
-				(show_name no)
-				(do_not_autoplace no)
-				(hide yes)
-				(effects
-					(font
-						(size 1.27 1.27)
-					)
-				)
-			)
-			(property "LCSC Part" "C19726"
-				(at 0 -16.51 0)
-				(show_name no)
-				(do_not_autoplace no)
-				(hide yes)
-				(effects
-					(font
-						(size 1.27 1.27)
-					)
-				)
-			)
-			(symbol "BAT54SLT1G_0_1"
-				(polyline
-					(pts
-						(xy -6.35 -0.25) (xy -3.81 1.27) (xy -6.35 3.05) (xy -6.35 -0.25)
-					)
-					(stroke
-						(width 0)
-						(type default)
-					)
-					(fill
-						(type background)
-					)
-				)
-				(polyline
-					(pts
-						(xy -3.56 1.27) (xy 3.56 1.27)
-					)
-					(stroke
-						(width 0)
-						(type default)
-					)
-					(fill
-						(type none)
-					)
-				)
-				(polyline
-					(pts
-						(xy -3.05 -0.25) (xy -3.05 -0.51) (xy -3.56 -0.51) (xy -3.56 3.3) (xy -4.06 3.3) (xy -4.06 3.05)
-					)
-					(stroke
-						(width 0)
-						(type default)
-					)
-					(fill
-						(type none)
-					)
-				)
-				(polyline
-					(pts
-						(xy 3.56 -0.25) (xy 6.1 1.27) (xy 3.56 3.05) (xy 3.56 -0.25)
-					)
-					(stroke
-						(width 0)
-						(type default)
-					)
-					(fill
-						(type background)
-					)
-				)
-				(polyline
-					(pts
-						(xy 6.6 -0.25) (xy 6.6 -0.51) (xy 6.1 -0.51) (xy 6.1 3.05) (xy 5.59 3.05) (xy 5.59 2.79)
-					)
-					(stroke
-						(width 0)
-						(type default)
-					)
-					(fill
-						(type none)
-					)
-				)
-			)
-			(symbol "BAT54SLT1G_1_1"
-				(pin passive line
-					(at -10.16 1.27 0)
-					(length 3.81)
-					(name "A"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-					(number "1"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-				)
-				(pin passive line
-					(at 10.16 1.27 180)
-					(length 3.81)
-					(name "C"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-					(number "2"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-				)
-				(pin bidirectional line
-					(at 0 -3.81 90)
-					(length 5.08)
-					(name "A/C"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-					(number "3"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-				)
-			)
-			(embedded_fonts no)
-		)
-		(symbol "Basic_Components:R"
-			(pin_numbers
-				(hide yes)
-			)
-			(pin_names
-				(hide yes)
-			)
-			(exclude_from_sim no)
-			(in_bom yes)
-			(on_board yes)
-			(in_pos_files yes)
-			(duplicate_pin_numbers_are_jumpers no)
-			(property "Reference" "R"
-				(at 2.032 1.27 0)
-				(show_name no)
-				(do_not_autoplace no)
-				(effects
-					(font
-						(size 1.27 1.27)
-					)
-				)
-			)
-			(property "Value" "R"
-				(at 2.032 -0.508 0)
-				(show_name no)
-				(do_not_autoplace no)
-				(effects
-					(font
-						(size 1.27 1.27)
-					)
-				)
-			)
-			(property "Footprint" ""
-				(at 0 0 0)
-				(show_name no)
-				(do_not_autoplace no)
-				(hide yes)
-				(effects
-					(font
-						(size 1.27 1.27)
-					)
-				)
-			)
-			(property "Datasheet" ""
-				(at 0 0 0)
-				(show_name no)
-				(do_not_autoplace no)
-				(hide yes)
-				(effects
-					(font
-						(size 1.27 1.27)
-					)
-				)
-			)
-			(property "Description" ""
-				(at 0 0 0)
-				(show_name no)
-				(do_not_autoplace no)
-				(hide yes)
-				(effects
-					(font
-						(size 1.27 1.27)
-					)
-				)
-			)
-			(property "ki_keywords" "Resistor"
-				(at 0 0 0)
-				(show_name no)
-				(do_not_autoplace no)
-				(hide yes)
-				(effects
-					(font
-						(size 1.27 1.27)
-					)
-				)
-			)
-			(symbol "R_0_1"
-				(rectangle
-					(start -0.762 1.778)
-					(end 0.762 -1.778)
-					(stroke
-						(width 0.2032)
-						(type default)
-					)
-					(fill
-						(type none)
-					)
-				)
-			)
-			(symbol "R_1_1"
-				(pin passive line
-					(at 0 2.54 270)
-					(length 0.762)
-					(name ""
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-					(number "1"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-				)
-				(pin passive line
-					(at 0 -2.54 90)
-					(length 0.762)
-					(name ""
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-					(number "2"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-				)
-			)
-			(embedded_fonts no)
-		)
-		(symbol "Connectors_Headers:Conn_01x05_Pin"
+		(symbol "Connectors_PinHeaders:Conn_01x05_Pin"
 			(pin_names
 				(offset 1.016)
 				(hide yes)
@@ -618,6 +299,325 @@
 						)
 					)
 					(number "5"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+				)
+			)
+			(embedded_fonts no)
+		)
+		(symbol "Diodes_Rectifier:BAT54SLT1G"
+			(exclude_from_sim no)
+			(in_bom yes)
+			(on_board yes)
+			(in_pos_files yes)
+			(duplicate_pin_numbers_are_jumpers no)
+			(property "Reference" "D"
+				(at 5.08 0 90)
+				(show_name no)
+				(do_not_autoplace no)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "Value" "BAT54SLT1G"
+				(at 8.382 -2.54 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "Footprint" "Package_TO_SOT_SMD:SOT-23"
+				(at 0 -11.43 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "Datasheet" "https://lcsc.com/product-detail/Schottky-Barrier-Diodes-SBD_ON_BAT54SLT1G_BAT54SLT1G_C19726.html"
+				(at 0 -13.97 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "Description" ""
+				(at 0 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "LCSC Part" "C19726"
+				(at 0 -16.51 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(symbol "BAT54SLT1G_0_1"
+				(polyline
+					(pts
+						(xy -1.52 6.6) (xy -1.78 6.6) (xy -1.78 6.1) (xy 1.78 6.1) (xy 1.78 5.59) (xy 1.52 5.59)
+					)
+					(stroke
+						(width 0)
+						(type default)
+					)
+					(fill
+						(type none)
+					)
+				)
+				(polyline
+					(pts
+						(xy -1.52 3.56) (xy 0 6.1) (xy 1.78 3.56) (xy -1.52 3.56)
+					)
+					(stroke
+						(width 0)
+						(type default)
+					)
+					(fill
+						(type background)
+					)
+				)
+				(polyline
+					(pts
+						(xy -1.52 -3.05) (xy -1.78 -3.05) (xy -1.78 -3.56) (xy 2.03 -3.56) (xy 2.03 -4.06) (xy 1.78 -4.06)
+					)
+					(stroke
+						(width 0)
+						(type default)
+					)
+					(fill
+						(type none)
+					)
+				)
+				(polyline
+					(pts
+						(xy -1.52 -6.35) (xy 0 -3.81) (xy 1.78 -6.35) (xy -1.52 -6.35)
+					)
+					(stroke
+						(width 0)
+						(type default)
+					)
+					(fill
+						(type background)
+					)
+				)
+				(polyline
+					(pts
+						(xy 0 -3.56) (xy 0 3.56)
+					)
+					(stroke
+						(width 0)
+						(type default)
+					)
+					(fill
+						(type none)
+					)
+				)
+			)
+			(symbol "BAT54SLT1G_1_1"
+				(pin passive line
+					(at 0 -10.16 90)
+					(length 3.81)
+					(name ""
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+					(number "1"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+				)
+				(pin passive line
+					(at 0 10.16 270)
+					(length 3.81)
+					(name ""
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+					(number "2"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+				)
+				(pin bidirectional line
+					(at -5.08 0 0)
+					(length 5.08)
+					(name ""
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+					(number "3"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+				)
+			)
+			(embedded_fonts no)
+		)
+		(symbol "Passives:R"
+			(pin_numbers
+				(hide yes)
+			)
+			(pin_names
+				(hide yes)
+			)
+			(exclude_from_sim no)
+			(in_bom yes)
+			(on_board yes)
+			(in_pos_files yes)
+			(duplicate_pin_numbers_are_jumpers no)
+			(property "Reference" "R"
+				(at 2.032 1.27 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "Value" "R"
+				(at 2.032 -0.508 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "Footprint" ""
+				(at 0 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "Datasheet" ""
+				(at 0 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "Description" ""
+				(at 0 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "ki_keywords" "Resistor"
+				(at 0 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(symbol "R_0_1"
+				(rectangle
+					(start -0.762 1.778)
+					(end 0.762 -1.778)
+					(stroke
+						(width 0.2032)
+						(type default)
+					)
+					(fill
+						(type none)
+					)
+				)
+			)
+			(symbol "R_1_1"
+				(pin passive line
+					(at 0 2.54 270)
+					(length 0.762)
+					(name ""
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+					(number "1"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+				)
+				(pin passive line
+					(at 0 -2.54 90)
+					(length 0.762)
+					(name ""
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+					(number "2"
 						(effects
 							(font
 								(size 1.27 1.27)
@@ -1690,9 +1690,8 @@
 		(uuid "b8affc52-007e-4f66-8137-802126457188")
 	)
 	(symbol
-		(lib_id "BM107:BAT54SLT1G")
-		(at 181.61 69.85 270)
-		(mirror x)
+		(lib_id "Diodes_Rectifier:BAT54SLT1G")
+		(at 182.88 69.85 0)
 		(unit 1)
 		(body_style 1)
 		(exclude_from_sim no)
@@ -1702,7 +1701,7 @@
 		(dnp no)
 		(uuid "0495c0a9-7134-4e6e-992f-3e9eea3a51f0")
 		(property "Reference" "D704"
-			(at 186.69 68.4549 90)
+			(at 187.452 70.612 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(effects
@@ -1713,7 +1712,7 @@
 			)
 		)
 		(property "Value" "BAT54SLT1G"
-			(at 186.69 70.9949 90)
+			(at 187.452 68.072 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(effects
@@ -1724,7 +1723,7 @@
 			)
 		)
 		(property "Footprint" "Package_TO_SOT_SMD:SOT-23"
-			(at 170.18 69.85 0)
+			(at 182.88 81.28 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -1735,7 +1734,7 @@
 			)
 		)
 		(property "Datasheet" "https://lcsc.com/product-detail/Schottky-Barrier-Diodes-SBD_ON_BAT54SLT1G_BAT54SLT1G_C19726.html"
-			(at 167.64 69.85 0)
+			(at 182.88 83.82 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -1746,7 +1745,7 @@
 			)
 		)
 		(property "Description" ""
-			(at 181.61 69.85 0)
+			(at 182.88 69.85 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -1757,7 +1756,7 @@
 			)
 		)
 		(property "LCSC Part" "C19726"
-			(at 165.1 69.85 0)
+			(at 182.88 86.36 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -1864,7 +1863,7 @@
 		)
 	)
 	(symbol
-		(lib_id "Basic_Components:R")
+		(lib_id "Passives:R")
 		(at 105.41 137.16 90)
 		(unit 1)
 		(body_style 1)
@@ -1944,7 +1943,7 @@
 		)
 	)
 	(symbol
-		(lib_id "Basic_Components:R")
+		(lib_id "Passives:R")
 		(at 116.84 69.85 90)
 		(unit 1)
 		(body_style 1)
@@ -2095,6 +2094,84 @@
 			(project "hardware"
 				(path "/c1003c17-4368-4a77-a754-e5caebc2f454/2bef55a4-8379-43a6-88ae-cd27d6de2a20"
 					(reference "#PWR0706")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "power:+5V")
+		(at 93.98 59.69 0)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(fields_autoplaced yes)
+		(uuid "1db7f1d2-653d-4ee6-bec9-a89c86076682")
+		(property "Reference" "#PWR0701"
+			(at 93.98 63.5 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "+5V"
+			(at 93.98 54.61 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Footprint" "Switches_Tactile:C318884"
+			(at 93.98 59.69 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 93.98 59.69 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Description" "Power symbol creates a global label with name \"+5V\""
+			(at 93.98 59.69 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "8244006e-16e1-416c-94dd-938b0d1fe1de")
+		)
+		(instances
+			(project "hardware"
+				(path "/c1003c17-4368-4a77-a754-e5caebc2f454/2bef55a4-8379-43a6-88ae-cd27d6de2a20"
+					(reference "#PWR0701")
 					(unit 1)
 				)
 			)
@@ -2257,7 +2334,7 @@
 		)
 	)
 	(symbol
-		(lib_id "Basic_Components:R")
+		(lib_id "Passives:R")
 		(at 135.89 50.8 0)
 		(unit 1)
 		(body_style 1)
@@ -2339,7 +2416,7 @@
 		)
 	)
 	(symbol
-		(lib_id "Basic_Components:R")
+		(lib_id "Passives:R")
 		(at 105.41 139.7 270)
 		(unit 1)
 		(body_style 1)
@@ -2808,7 +2885,7 @@
 		)
 	)
 	(symbol
-		(lib_id "Basic_Components:R")
+		(lib_id "Passives:R")
 		(at 170.18 147.32 0)
 		(unit 1)
 		(body_style 1)
@@ -3046,9 +3123,8 @@
 		)
 	)
 	(symbol
-		(lib_id "BM107:BAT54SLT1G")
-		(at 147.32 40.64 270)
-		(mirror x)
+		(lib_id "Diodes_Rectifier:BAT54SLT1G")
+		(at 148.59 40.64 0)
 		(unit 1)
 		(body_style 1)
 		(exclude_from_sim no)
@@ -3058,7 +3134,7 @@
 		(dnp no)
 		(uuid "87d39efd-8a51-40e7-9a95-f357e7bcd179")
 		(property "Reference" "D701"
-			(at 152.4 39.2449 90)
+			(at 152.654 40.894 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(effects
@@ -3069,7 +3145,7 @@
 			)
 		)
 		(property "Value" "BAT54SLT1G"
-			(at 152.4 41.7849 90)
+			(at 152.654 38.354 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(effects
@@ -3080,7 +3156,7 @@
 			)
 		)
 		(property "Footprint" "Package_TO_SOT_SMD:SOT-23"
-			(at 135.89 40.64 0)
+			(at 148.59 52.07 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -3091,7 +3167,7 @@
 			)
 		)
 		(property "Datasheet" "https://lcsc.com/product-detail/Schottky-Barrier-Diodes-SBD_ON_BAT54SLT1G_BAT54SLT1G_C19726.html"
-			(at 133.35 40.64 0)
+			(at 148.59 54.61 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -3102,7 +3178,7 @@
 			)
 		)
 		(property "Description" ""
-			(at 147.32 40.64 0)
+			(at 148.59 40.64 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -3113,7 +3189,7 @@
 			)
 		)
 		(property "LCSC Part" "C19726"
-			(at 130.81 40.64 0)
+			(at 148.59 57.15 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -3142,7 +3218,7 @@
 		)
 	)
 	(symbol
-		(lib_id "Connectors_Headers:Conn_01x05_Pin")
+		(lib_id "Connectors_PinHeaders:Conn_01x05_Pin")
 		(at 81.28 69.85 0)
 		(unit 1)
 		(body_style 1)
@@ -3172,7 +3248,7 @@
 				)
 			)
 		)
-		(property "Footprint" "connectors:CONN-SMD_5P-P2.00_B6B-PH-SM4-TB-LF-SN"
+		(property "Footprint" "Connectors:CONN-SMD_5P-P2.00_B6B-PH-SM4-TB-LF-SN"
 			(at 81.28 69.85 0)
 			(hide yes)
 			(show_name no)
@@ -3230,85 +3306,7 @@
 		)
 	)
 	(symbol
-		(lib_id "power:+5V")
-		(at 93.98 59.69 0)
-		(unit 1)
-		(body_style 1)
-		(exclude_from_sim no)
-		(in_bom yes)
-		(on_board yes)
-		(in_pos_files yes)
-		(dnp no)
-		(fields_autoplaced yes)
-		(uuid "98de43d6-72b2-41fa-a390-a09c4d643491")
-		(property "Reference" "#PWR0701"
-			(at 93.98 63.5 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Value" "+5V"
-			(at 93.98 54.61 0)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Footprint" "Tactile_Switches:C318884"
-			(at 93.98 59.69 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Datasheet" ""
-			(at 93.98 59.69 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Description" "Power symbol creates a global label with name \"+5V\""
-			(at 93.98 59.69 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(pin "1"
-			(uuid "4d78825b-de41-4447-a1c9-ed39d513025d")
-		)
-		(instances
-			(project "hardware"
-				(path "/c1003c17-4368-4a77-a754-e5caebc2f454/2bef55a4-8379-43a6-88ae-cd27d6de2a20"
-					(reference "#PWR0701")
-					(unit 1)
-				)
-			)
-		)
-	)
-	(symbol
-		(lib_id "Basic_Components:R")
+		(lib_id "Passives:R")
 		(at 170.18 80.01 0)
 		(unit 1)
 		(body_style 1)
@@ -3390,7 +3388,7 @@
 		)
 	)
 	(symbol
-		(lib_id "Basic_Components:R")
+		(lib_id "Passives:R")
 		(at 116.84 80.01 0)
 		(unit 1)
 		(body_style 1)
@@ -3472,9 +3470,8 @@
 		)
 	)
 	(symbol
-		(lib_id "BM107:BAT54SLT1G")
-		(at 147.32 158.75 270)
-		(mirror x)
+		(lib_id "Diodes_Rectifier:BAT54SLT1G")
+		(at 148.59 158.75 0)
 		(unit 1)
 		(body_style 1)
 		(exclude_from_sim no)
@@ -3484,7 +3481,7 @@
 		(dnp no)
 		(uuid "b65cda47-8563-491b-8f26-4c8160e35a26")
 		(property "Reference" "D703"
-			(at 152.4 157.3549 90)
+			(at 151.892 159.512 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(effects
@@ -3495,7 +3492,7 @@
 			)
 		)
 		(property "Value" "BAT54SLT1G"
-			(at 152.4 159.8949 90)
+			(at 151.892 156.972 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(effects
@@ -3506,7 +3503,7 @@
 			)
 		)
 		(property "Footprint" "Package_TO_SOT_SMD:SOT-23"
-			(at 135.89 158.75 0)
+			(at 148.59 170.18 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -3517,7 +3514,7 @@
 			)
 		)
 		(property "Datasheet" "https://lcsc.com/product-detail/Schottky-Barrier-Diodes-SBD_ON_BAT54SLT1G_BAT54SLT1G_C19726.html"
-			(at 133.35 158.75 0)
+			(at 148.59 172.72 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -3528,7 +3525,7 @@
 			)
 		)
 		(property "Description" ""
-			(at 147.32 158.75 0)
+			(at 148.59 158.75 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -3539,7 +3536,7 @@
 			)
 		)
 		(property "LCSC Part" "C19726"
-			(at 130.81 158.75 0)
+			(at 148.59 175.26 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -3646,7 +3643,7 @@
 		)
 	)
 	(symbol
-		(lib_id "Basic_Components:R")
+		(lib_id "Passives:R")
 		(at 116.84 147.32 0)
 		(unit 1)
 		(body_style 1)
@@ -3728,7 +3725,7 @@
 		)
 	)
 	(symbol
-		(lib_id "Basic_Components:R")
+		(lib_id "Passives:R")
 		(at 105.41 67.31 90)
 		(unit 1)
 		(body_style 1)
@@ -3808,7 +3805,7 @@
 		)
 	)
 	(symbol
-		(lib_id "Basic_Components:R")
+		(lib_id "Passives:R")
 		(at 105.41 72.39 270)
 		(unit 1)
 		(body_style 1)
@@ -3887,9 +3884,8 @@
 		)
 	)
 	(symbol
-		(lib_id "BM107:BAT54SLT1G")
-		(at 181.61 137.16 270)
-		(mirror x)
+		(lib_id "Diodes_Rectifier:BAT54SLT1G")
+		(at 182.88 137.16 0)
 		(unit 1)
 		(body_style 1)
 		(exclude_from_sim no)
@@ -3899,7 +3895,7 @@
 		(dnp no)
 		(uuid "d0cf0121-8daf-4e28-829d-efc5d422bdcb")
 		(property "Reference" "D705"
-			(at 186.69 135.7649 90)
+			(at 187.452 137.414 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(effects
@@ -3910,7 +3906,7 @@
 			)
 		)
 		(property "Value" "BAT54SLT1G"
-			(at 186.69 138.3049 90)
+			(at 187.452 134.874 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(effects
@@ -3921,7 +3917,7 @@
 			)
 		)
 		(property "Footprint" "Package_TO_SOT_SMD:SOT-23"
-			(at 170.18 137.16 0)
+			(at 182.88 148.59 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -3932,7 +3928,7 @@
 			)
 		)
 		(property "Datasheet" "https://lcsc.com/product-detail/Schottky-Barrier-Diodes-SBD_ON_BAT54SLT1G_BAT54SLT1G_C19726.html"
-			(at 167.64 137.16 0)
+			(at 182.88 151.13 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -3943,7 +3939,7 @@
 			)
 		)
 		(property "Description" ""
-			(at 181.61 137.16 0)
+			(at 182.88 137.16 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -3954,7 +3950,7 @@
 			)
 		)
 		(property "LCSC Part" "C19726"
-			(at 165.1 137.16 0)
+			(at 182.88 153.67 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -4061,9 +4057,8 @@
 		)
 	)
 	(symbol
-		(lib_id "BM107:BAT54SLT1G")
-		(at 147.32 91.44 270)
-		(mirror x)
+		(lib_id "Diodes_Rectifier:BAT54SLT1G")
+		(at 148.59 91.44 0)
 		(unit 1)
 		(body_style 1)
 		(exclude_from_sim no)
@@ -4073,7 +4068,7 @@
 		(dnp no)
 		(uuid "e69c9570-17d4-479a-98dc-7c7211dec319")
 		(property "Reference" "D702"
-			(at 152.4 90.0449 90)
+			(at 152.146 91.44 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(effects
@@ -4084,7 +4079,7 @@
 			)
 		)
 		(property "Value" "BAT54SLT1G"
-			(at 152.4 92.5849 90)
+			(at 152.146 88.9 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(effects
@@ -4095,7 +4090,7 @@
 			)
 		)
 		(property "Footprint" "Package_TO_SOT_SMD:SOT-23"
-			(at 135.89 91.44 0)
+			(at 148.59 102.87 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -4106,7 +4101,7 @@
 			)
 		)
 		(property "Datasheet" "https://lcsc.com/product-detail/Schottky-Barrier-Diodes-SBD_ON_BAT54SLT1G_BAT54SLT1G_C19726.html"
-			(at 133.35 91.44 0)
+			(at 148.59 105.41 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -4117,7 +4112,7 @@
 			)
 		)
 		(property "Description" ""
-			(at 147.32 91.44 0)
+			(at 148.59 91.44 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -4128,7 +4123,7 @@
 			)
 		)
 		(property "LCSC Part" "C19726"
-			(at 130.81 91.44 0)
+			(at 148.59 107.95 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)

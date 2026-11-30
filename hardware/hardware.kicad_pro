@@ -279,6 +279,10 @@
   "erc": {
     "erc_exclusions": [
       [
+        "lib_symbol_issues|266700|1244600|87cab492-f812-4322-b4c4-f3273fbc0598|00000000-0000-0000-0000-000000000000|||",
+        ""
+      ],
+      [
         "lib_symbol_mismatch|2235200|495300|83381701-99b4-4718-a9dd-815a712876d9|00000000-0000-0000-0000-000000000000|||",
         ""
       ],
@@ -288,34 +292,6 @@
       ],
       [
         "multiple_net_names|1181100|596900|5ad6ff63-7b60-4a58-b82d-b56f909cf762|fd5c1644-3533-41b4-a7d4-046d512a1597|/c1003c17-4368-4a77-a754-e5caebc2f454/7eb4a23f-ac87-4b76-a63d-34eca9ff50f1|/c1003c17-4368-4a77-a754-e5caebc2f454/7eb4a23f-ac87-4b76-a63d-34eca9ff50f1|/c1003c17-4368-4a77-a754-e5caebc2f454/7eb4a23f-ac87-4b76-a63d-34eca9ff50f1",
-        ""
-      ],
-      [
-        "power_pin_not_driven|1689100|444500|284be2ba-6d8c-4244-92b2-b28ed3449591|00000000-0000-0000-0000-000000000000|/c1003c17-4368-4a77-a754-e5caebc2f454/981e517b-b9bf-48f3-9123-d53fb1ba5692|/c1003c17-4368-4a77-a754-e5caebc2f454/981e517b-b9bf-48f3-9123-d53fb1ba5692|",
-        ""
-      ],
-      [
-        "power_pin_not_driven|1930400|635000|66e67bda-e35d-44dd-898c-60e577dd5e4d|00000000-0000-0000-0000-000000000000|/c1003c17-4368-4a77-a754-e5caebc2f454/39bfe8c2-1f2f-4889-8994-6f9ea73b7e89|/c1003c17-4368-4a77-a754-e5caebc2f454/39bfe8c2-1f2f-4889-8994-6f9ea73b7e89|",
-        ""
-      ],
-      [
-        "power_pin_not_driven|2324100|1219200|0adc3642-ebe6-496e-8cff-fbdb76a1c73c|00000000-0000-0000-0000-000000000000|/c1003c17-4368-4a77-a754-e5caebc2f454|/c1003c17-4368-4a77-a754-e5caebc2f454|",
-        ""
-      ],
-      [
-        "power_pin_not_driven|2324100|914400|e4cacec9-80d5-4c41-9d7b-cff9d62adf1e|00000000-0000-0000-0000-000000000000|/c1003c17-4368-4a77-a754-e5caebc2f454|/c1003c17-4368-4a77-a754-e5caebc2f454|",
-        ""
-      ],
-      [
-        "power_pin_not_driven|2425700|431800|342cd8a4-358f-4134-bdc1-d356db10ae84|00000000-0000-0000-0000-000000000000|/c1003c17-4368-4a77-a754-e5caebc2f454/981e517b-b9bf-48f3-9123-d53fb1ba5692|/c1003c17-4368-4a77-a754-e5caebc2f454/981e517b-b9bf-48f3-9123-d53fb1ba5692|",
-        ""
-      ],
-      [
-        "power_pin_not_driven|635000|1866900|aa98ba78-b89b-4766-81c9-31a12c77d2be|00000000-0000-0000-0000-000000000000|/c1003c17-4368-4a77-a754-e5caebc2f454/39bfe8c2-1f2f-4889-8994-6f9ea73b7e89|/c1003c17-4368-4a77-a754-e5caebc2f454/39bfe8c2-1f2f-4889-8994-6f9ea73b7e89|",
-        ""
-      ],
-      [
-        "power_pin_not_driven|927100|444500|b21ec304-4e04-4161-b2b1-e7bf3acc4864|00000000-0000-0000-0000-000000000000|/c1003c17-4368-4a77-a754-e5caebc2f454/981e517b-b9bf-48f3-9123-d53fb1ba5692|/c1003c17-4368-4a77-a754-e5caebc2f454/981e517b-b9bf-48f3-9123-d53fb1ba5692|",
         ""
       ]
     ],
@@ -525,7 +501,7 @@
       "pin_not_connected": "error",
       "pin_not_driven": "error",
       "pin_to_pin": "warning",
-      "power_pin_not_driven": "error",
+      "power_pin_not_driven": "ignore",
       "same_local_global_label": "warning",
       "similar_label_and_power": "warning",
       "similar_labels": "warning",

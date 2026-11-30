@@ -3,4 +3,4 @@
 	url = https://github.com/STMicroelectronics/STM32CubeF1.git
 [submodule "hardware/KiCadLibary"]
 	path = hardware/KiCadLibary
-	url = github.com/math-milan/KiCadLibary
+	url = https://github.com/math-milan/KiCadLibary

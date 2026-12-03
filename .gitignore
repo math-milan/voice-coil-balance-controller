@@ -56,7 +56,9 @@
 
 build/
 Debug/
+Release/
 
 # KiCad
 
 *.lck
+.history

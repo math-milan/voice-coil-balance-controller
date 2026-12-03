@@ -1,3 +1,6 @@
-[submodule "software/STM32CubeF1"]
-	path = software/STM32CubeF1
+[submodule "software/Drivers/STM32CubeF1"]
+	path = software/Drivers/STM32CubeF1
 	url = https://github.com/STMicroelectronics/STM32CubeF1.git
+[submodule "hardware/KiCadLibary"]
+	path = hardware/KiCadLibary
+	url = https://github.com/math-milan/KiCadLibary

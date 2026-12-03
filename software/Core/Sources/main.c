@@ -18,7 +18,7 @@ static void SystemClock_Config(void)
     osc.HSIState = RCC_HSI_ON;
     osc.PLL.PLLState = RCC_PLL_ON;
     osc.PLL.PLLSource = RCC_PLLSOURCE_HSE;
-    osc.PLL.PLLMUL = RCC_PLL_MUL9;
+    osc.PLL.PLLMUL = RCC_PLL_MUL6;
     if (HAL_RCC_OscConfig(&osc) != HAL_OK)
     {
         Error_Handler(ERROR_UNKNOWN);
@@ -38,23 +38,46 @@ static void SystemClock_Config(void)
     }
 }
 
+static void I2C1_Init(I2C_HandleTypeDef *hi2c)
+{
+    hi2c->Instance = I2C1;
+    hi2c->Init.ClockSpeed = 100000U;
+    hi2c->Init.DutyCycle = I2C_DUTYCYCLE_2;
+    hi2c->Init.OwnAddress1 = 0U;
+    hi2c->Init.AddressingMode = I2C_ADDRESSINGMODE_7BIT;
+    hi2c->Init.DualAddressMode = I2C_DUALADDRESS_DISABLE;
+    hi2c->Init.OwnAddress2 = 0U;
+    hi2c->Init.GeneralCallMode = I2C_GENERALCALL_DISABLE;
+    hi2c->Init.NoStretchMode = I2C_NOSTRETCH_DISABLE;
 
+    if (HAL_I2C_Init(hi2c) != HAL_OK)
+    {
+        Error_Handler(ERROR_I2C_INIT);
+        for (;;) {}
+    }
+}
 
 int main(void)
 {
-    HAL_Init();
+    if (HAL_Init() != HAL_OK)
+    {
+        Error_Handler(ERROR_UNKNOWN);
+    }
     SystemClock_Config();
 
     I2C_HandleTypeDef hi2c1;
-
-    hi2c1.Instance = I2C1;
-
+    I2C1_Init(&hi2c1);
 
     motor_controller_application_t app;
 
-    MOTOR_CONTROLLER_APPLICATION_INIT(&app, &hi2c1);
+    if (!MOTOR_CONTROLLER_APPLICATION_INIT(&app, &hi2c1))
+    {
+        Error_Handler(ERROR_UNKNOWN);
+        for (;;) {}
+    }
 
     while (1)
     {
+        MOTOR_CONTROLLER_APPLICATION_UPDATE(&app);
     }
 }

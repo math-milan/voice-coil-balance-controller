@@ -8,6 +8,7 @@
  */
 
 #include "controllers/sensor_controller.h"
+#include "hardware/gpio_pins.h"
 #include "common/error_handler.h"
 #include "hardware/adc_acquisition.h"
 #include "hardware/encoder.h"
@@ -42,6 +43,7 @@
  * Muss zur Konvertierungsrate (Tmp102_Config_t::conv_rate) passen.
  */
 #define TMP102_UPDATE_INTERVAL_MS   250U
+#define MOTION_SENSOR_UPDATE_INTERVAL_MS 10U
 
 /*
  * ---------------------------------------------------------------------
@@ -79,7 +81,8 @@ void SENSOR_CONTROLLER_INIT(sensor_controller_t *inst, I2C_HandleTypeDef *hi2c)
     Encoder_Start();
     Encoder_Index_Init(menu_index_callback, &inst->menu);
 
-    GpioIrq_Init(GPIOB, GPIO_PIN_12, GPIO_NOPULL, 0U, &inst->data.ov_irq_flag);
+    GpioIrq_Init(GPIO_PIN_OVERVOLTAGE_PORT, GPIO_PIN_OVERVOLTAGE,
+                 GPIO_NOPULL, 0U, &inst->data.ov_irq_flag);
 
     inst->data.angle_mdeg = 0;
     inst->data.angle_velocity_mdps = 0;
@@ -103,8 +106,9 @@ void SENSOR_CONTROLLER_INIT(sensor_controller_t *inst, I2C_HandleTypeDef *hi2c)
     inst->data.menu_index_count = 0U;
     inst->data.menu_encoder_valid = false;
 
-    inst->last_tmp102_tick = 0;
     inst->last_motion_tick = HAL_GetTick();
+    inst->last_tmp102_tick =
+        inst->last_motion_tick - TMP102_UPDATE_INTERVAL_MS;
 
     if (Tmp102_Init(&inst->tmp102, hi2c, TMP102_I2C_ADDR7, &tmp102_config) != TMP102_OK)
     {
@@ -141,26 +145,24 @@ void SENSOR_CONTROLLER_UPDATE_RAW(sensor_controller_t *inst, uint16_t adc_angle_
     uint32_t dt_ms;
     int16_t tmp102_lsb = 0;
 
-    /* Gemeinsame Zeitbasis fuer Winkelgeschwindigkeit und Drehzahl; auf min. 1
-     * begrenzt, damit eine Division nicht durch 0 teilt. */
+    /* Encoder and motion-control samples share a 10 ms time base. */
     dt_ms = now - inst->last_motion_tick;
-    if (dt_ms == 0)
+    if (dt_ms >= MOTION_SENSOR_UPDATE_INTERVAL_MS)
     {
-        dt_ms = 1;
+        inst->last_motion_tick = now;
+
+        /* Winkelgeber: Winkel und Winkelgeschwindigkeit aus den ADC-Rohwerten. */
+        MOTOR_SENSORS_UPDATE_ANGLE(&inst->motor, adc_angle_a, adc_angle_b, dt_ms);
+        inst->data.angle_mdeg          = MOTOR_SENSORS_GET_ANGLE(&inst->motor);
+        inst->data.angle_velocity_mdps = MOTOR_SENSORS_GET_ANGLE_VELOCITY(&inst->motor);
+        inst->data.angle_valid         = true;
+
+        /* Motor-Encoder (TIM2): Position und Drehzahl. */
+        MOTOR_SENSORS_UPDATE_ENCODER(&inst->motor, Encoder_GetCount(&htim2), dt_ms);
+        inst->data.encoder1_position_mdeg = MOTOR_SENSORS_GET_POSITION(&inst->motor);
+        inst->data.encoder1_rpm           = MOTOR_SENSORS_GET_RPM(&inst->motor);
+        inst->data.encoder1_valid         = inst->motor.encoder.valid;
     }
-    inst->last_motion_tick = now;
-
-    /* Winkelgeber: Winkel und Winkelgeschwindigkeit aus den ADC-Rohwerten. */
-    MOTOR_SENSORS_UPDATE_ANGLE(&inst->motor, adc_angle_a, adc_angle_b, dt_ms);
-    inst->data.angle_mdeg          = MOTOR_SENSORS_GET_ANGLE(&inst->motor);
-    inst->data.angle_velocity_mdps = MOTOR_SENSORS_GET_ANGLE_VELOCITY(&inst->motor);
-    inst->data.angle_valid         = true;
-
-    /* Motor-Encoder (TIM2): Position und Drehzahl. */
-    MOTOR_SENSORS_UPDATE_ENCODER(&inst->motor, Encoder_GetCount(&htim2), dt_ms);
-    inst->data.encoder1_position_mdeg = MOTOR_SENSORS_GET_POSITION(&inst->motor);
-    inst->data.encoder1_rpm           = MOTOR_SENSORS_GET_RPM(&inst->motor);
-    inst->data.encoder1_valid         = inst->motor.encoder.valid;
 
     /* Menue-Geber (TIM3): Schritte und Richtung. Der Z-Index laeuft ueber EXTI. */
     MENU_ENCODER_UPDATE(&inst->menu, Encoder_GetCount(&htim3));

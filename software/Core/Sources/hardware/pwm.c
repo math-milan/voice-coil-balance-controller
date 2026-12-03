@@ -76,7 +76,10 @@ void MX_TIM1_Init(void)
         Error_Handler(ERROR_PWM_INIT);
     }
 
-    HAL_TIM_PWM_ConfigChannel(&htim1, &sConfigOC, TIM_CHANNEL_2);
+    if (HAL_TIM_PWM_ConfigChannel(&htim1, &sConfigOC, TIM_CHANNEL_2) != HAL_OK)
+    {
+        Error_Handler(ERROR_PWM_INIT);
+    }
 
 
     // 5. Totzeit (Dead-Time) und Break-Features konfigurieren
@@ -88,7 +91,10 @@ void MX_TIM1_Init(void)
     sBreakDeadTimeConfig.BreakPolarity = TIM_BREAKPOLARITY_HIGH;
     sBreakDeadTimeConfig.AutomaticOutput = TIM_AUTOMATICOUTPUT_ENABLE; // Wichtig für TIM1 (MOE Bit automatisch setzen)
 
-    HAL_TIMEx_ConfigBreakDeadTime(&htim1, &sBreakDeadTimeConfig);
+    if (HAL_TIMEx_ConfigBreakDeadTime(&htim1, &sBreakDeadTimeConfig) != HAL_OK)
+    {
+        Error_Handler(ERROR_PWM_INIT);
+    }
 
 }
 

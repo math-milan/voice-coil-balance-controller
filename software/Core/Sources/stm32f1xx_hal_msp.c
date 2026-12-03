@@ -17,6 +17,7 @@
  */
 
 #include "stm32f1xx_hal.h"
+#include "hardware/gpio_pins.h"
 
 /**
  * @brief  Globale MSP-Initialisierung: Takte fuer AFIO/PWR und Debug-Pins.
@@ -49,16 +50,16 @@ void HAL_TIM_PWM_MspInit(TIM_HandleTypeDef *htim)
         __HAL_RCC_GPIOB_CLK_ENABLE();
 
         /* High-Side: PA8 (CH1), PA9 (CH2) */
-        GPIO_InitStruct.Pin   = GPIO_PIN_8 | GPIO_PIN_9;
+        GPIO_InitStruct.Pin   = GPIO_PIN_PWM_HS1 | GPIO_PIN_PWM_HS2;
         GPIO_InitStruct.Mode  = GPIO_MODE_AF_PP;
         GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_HIGH;
-        HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
+        HAL_GPIO_Init(GPIO_PIN_PWM_HS1_PORT, &GPIO_InitStruct);
 
         /* Low-Side (komplementaer): PB13 (CH1N), PB14 (CH2N) */
-        GPIO_InitStruct.Pin   = GPIO_PIN_13 | GPIO_PIN_14;
+        GPIO_InitStruct.Pin   = GPIO_PIN_PWM_LS1 | GPIO_PIN_PWM_LS2;
         GPIO_InitStruct.Mode  = GPIO_MODE_AF_PP;
         GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_HIGH;
-        HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
+        HAL_GPIO_Init(GPIO_PIN_PWM_LS1_PORT, &GPIO_InitStruct);
     }
 }
 
@@ -71,8 +72,8 @@ void HAL_TIM_PWM_MspDeInit(TIM_HandleTypeDef *htim)
     {
         __HAL_RCC_TIM1_CLK_DISABLE();
 
-        HAL_GPIO_DeInit(GPIOA, GPIO_PIN_8 | GPIO_PIN_9);
-        HAL_GPIO_DeInit(GPIOB, GPIO_PIN_13 | GPIO_PIN_14);
+        HAL_GPIO_DeInit(GPIO_PIN_PWM_HS1_PORT, GPIO_PIN_PWM_HS1 | GPIO_PIN_PWM_HS2);
+        HAL_GPIO_DeInit(GPIO_PIN_PWM_LS1_PORT, GPIO_PIN_PWM_LS1 | GPIO_PIN_PWM_LS2);
     }
 }
 
@@ -99,14 +100,14 @@ void HAL_TIM_Encoder_MspInit(TIM_HandleTypeDef *htim)
         __HAL_AFIO_REMAP_TIM2_PARTIAL_1();
 
         /* TIM2_CH1 / ETR -> PA15 */
-        GPIO_InitStruct.Pin  = GPIO_PIN_15;
+        GPIO_InitStruct.Pin  = GPIO_PIN_ENCODER1_CH1;
         GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
         GPIO_InitStruct.Pull = GPIO_NOPULL;
-        HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
+        HAL_GPIO_Init(GPIO_PIN_ENCODER1_CH1_PORT, &GPIO_InitStruct);
 
         /* TIM2_CH2 -> PB3 */
-        GPIO_InitStruct.Pin  = GPIO_PIN_3;
-        HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
+        GPIO_InitStruct.Pin  = GPIO_PIN_ENCODER1_CH2;
+        HAL_GPIO_Init(GPIO_PIN_ENCODER1_CH2_PORT, &GPIO_InitStruct);
     }
     else if (htim->Instance == TIM3)
     {
@@ -118,10 +119,10 @@ void HAL_TIM_Encoder_MspInit(TIM_HandleTypeDef *htim)
         __HAL_AFIO_REMAP_TIM3_PARTIAL();
 
         /* TIM3_CH1 -> PB4, TIM3_CH2 -> PB5 */
-        GPIO_InitStruct.Pin  = GPIO_PIN_4 | GPIO_PIN_5;
+        GPIO_InitStruct.Pin  = GPIO_PIN_ENCODER2_CH1 | GPIO_PIN_ENCODER2_CH2;
         GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
         GPIO_InitStruct.Pull = GPIO_NOPULL;
-        HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
+        HAL_GPIO_Init(GPIO_PIN_ENCODER2_CH1_PORT, &GPIO_InitStruct);
     }
 }
 
@@ -134,14 +135,14 @@ void HAL_TIM_Encoder_MspDeInit(TIM_HandleTypeDef *htim)
     {
         __HAL_RCC_TIM2_CLK_DISABLE();
 
-        HAL_GPIO_DeInit(GPIOA, GPIO_PIN_15);
-        HAL_GPIO_DeInit(GPIOB, GPIO_PIN_3);
+        HAL_GPIO_DeInit(GPIO_PIN_ENCODER1_CH1_PORT, GPIO_PIN_ENCODER1_CH1);
+        HAL_GPIO_DeInit(GPIO_PIN_ENCODER1_CH2_PORT, GPIO_PIN_ENCODER1_CH2);
     }
     else if (htim->Instance == TIM3)
     {
         __HAL_RCC_TIM3_CLK_DISABLE();
 
-        HAL_GPIO_DeInit(GPIOB, GPIO_PIN_4 | GPIO_PIN_5);
+        HAL_GPIO_DeInit(GPIO_PIN_ENCODER2_CH1_PORT, GPIO_PIN_ENCODER2_CH1 | GPIO_PIN_ENCODER2_CH2);
     }
 }
 
@@ -159,10 +160,10 @@ void HAL_I2C_MspInit(I2C_HandleTypeDef *hi2c)
 
         __HAL_RCC_GPIOB_CLK_ENABLE();
 
-        GPIO_InitStruct.Pin   = GPIO_PIN_6 | GPIO_PIN_7;
+        GPIO_InitStruct.Pin   = GPIO_PIN_I2C1_SCL | GPIO_PIN_I2C1_SDA;
         GPIO_InitStruct.Mode  = GPIO_MODE_AF_OD;
         GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_HIGH;
-        HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
+        HAL_GPIO_Init(GPIO_PIN_I2C1_SCL_PORT, &GPIO_InitStruct);
 
         __HAL_RCC_I2C1_CLK_ENABLE();
     }
@@ -177,7 +178,7 @@ void HAL_I2C_MspDeInit(I2C_HandleTypeDef *hi2c)
     {
         __HAL_RCC_I2C1_CLK_DISABLE();
 
-        HAL_GPIO_DeInit(GPIOB, GPIO_PIN_6 | GPIO_PIN_7);
+        HAL_GPIO_DeInit(GPIO_PIN_I2C1_SCL_PORT, GPIO_PIN_I2C1_SCL | GPIO_PIN_I2C1_SDA);
     }
 }
 
@@ -199,16 +200,16 @@ void HAL_CAN_MspInit(CAN_HandleTypeDef *hcan)
         __HAL_RCC_GPIOA_CLK_ENABLE();
 
         /* CAN_RX: PA11 als Eingang (der Transceiver treibt den Pegel). */
-        GPIO_InitStruct.Pin  = GPIO_PIN_11;
+        GPIO_InitStruct.Pin  = GPIO_PIN_CAN_RX;
         GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
         GPIO_InitStruct.Pull = GPIO_NOPULL;
-        HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
+        HAL_GPIO_Init(GPIO_PIN_CAN_RX_PORT, &GPIO_InitStruct);
 
         /* CAN_TX: PA12 als Alternate Function Push-Pull. */
-        GPIO_InitStruct.Pin   = GPIO_PIN_12;
+        GPIO_InitStruct.Pin   = GPIO_PIN_CAN_TX;
         GPIO_InitStruct.Mode  = GPIO_MODE_AF_PP;
         GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_HIGH;
-        HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
+        HAL_GPIO_Init(GPIO_PIN_CAN_TX_PORT, &GPIO_InitStruct);
 
         HAL_NVIC_SetPriority(USB_HP_CAN1_TX_IRQn, 2, 0);
         HAL_NVIC_EnableIRQ(USB_HP_CAN1_TX_IRQn);
@@ -233,7 +234,7 @@ void HAL_CAN_MspDeInit(CAN_HandleTypeDef *hcan)
     {
         __HAL_RCC_CAN1_CLK_DISABLE();
 
-        HAL_GPIO_DeInit(GPIOA, GPIO_PIN_11 | GPIO_PIN_12);
+        HAL_GPIO_DeInit(GPIO_PIN_CAN_RX_PORT, GPIO_PIN_CAN_RX | GPIO_PIN_CAN_TX);
 
         HAL_NVIC_DisableIRQ(USB_HP_CAN1_TX_IRQn);
         HAL_NVIC_DisableIRQ(USB_LP_CAN1_RX0_IRQn);

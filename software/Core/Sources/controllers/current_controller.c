@@ -16,34 +16,38 @@
  * Erfundene Werte, Format Q16 (1.0 == (1 << PI_GAIN_FRAC) == 65536).
  *   kp = Kp            (P-Anteil)
  *   ki = Ki * Ts       (I-Anteil, Ts = Abtastzeit in s)
- * Gewaehlt:  Kp = 0.5      -> kp = 32768
+ * Gewaehlt:  Kp = 2.4      -> kp = 157286
  *            Ki*Ts = 0.01  -> ki = 655
  * Reale Werte muessen am Antrieb eingestellt werden.
  * Ein Wert von 0 bedeutet: Regler liefert immer den Ausgang 0.
  */
-#define PI_KP 32768   /* Q16: Kp    = 0.5   -- HIER ANPASSEN */
-#define PI_KI 655     /* Q16: Ki*Ts = 0.01  -- HIER ANPASSEN */
+#define PI_KP 157286  /* Q16: Kp = 2.4 */
+#define PI_KI 12788   /* Q16: Ki*Ts = 0.195122 */
 
 #define FILTER_ORDER 1
 
 /*
  * ---------------------------------------------------------------------
- * PLATZHALTER-FILTERKOEFFIZIENTEN  --  HIER ANPASSEN
+ * FILTERKOEFFIZIENTEN
  * ---------------------------------------------------------------------
- * Erfundener Wert: 1. Ordnung Tiefpass mit Glättungsfaktor K = 0.25.
- * Direktform II transponiert (siehe common/filter.h), Q14 (1.0 == 16384):
- *   y[n] = b0*x[n] + s[0]
- *   s[0] = b1*x[n] - a1*y[n]
- * Fuer einen Tiefpass gilt:  b0 = K,  b1 = 0,  a1 = K - 1
- * (a[0] wird ignoriert, ist 1.0.)  DC-Verstaerkung = 1.
- * Reale Koeffizienten mit iir_coeffs.py berechnen und unten eintragen.
+ * FIR-Tiefpass (gleitender Mittelwert ueber 2 Abtastwerte).
+ *
+ * Simulink:
+ * Numerator:   [0.5 0.5]
+ * Denominator: [1 0]
+ *
+ * Uebertragungsfunktion:
+ * H(z) = 0.5 + 0.5*z^-1
+ *
+ * Differenzengleichung:
+ * y[n] = 0.5*x[n] + 0.5*x[n-1]
+ *
+ * Q14: 1.0 = 16384
  */
 #define IIR_ONE       (1 << IIR_COEF_FRAC)   /* 1.0 in Q14 */
-#define FILTER_K_Q14  4096                   /* K = 0.25  -- HIER ANPASSEN */
-static const int32_t current_filter_b[FILTER_ORDER + 1] = {FILTER_K_Q14, 0};
-static const int32_t current_filter_a[FILTER_ORDER + 1] = {IIR_ONE, FILTER_K_Q14 - IIR_ONE};
 
-
+static const int32_t current_filter_b[FILTER_ORDER + 1] = {IIR_ONE * 0.5, IIR_ONE * 0.5};
+static const int32_t current_filter_a[FILTER_ORDER + 1] = {IIR_ONE, 0};
 
 static void current_update_cb(uint16_t current, void *context){
 	current_controller_t *inst = (current_controller_t *)context;
@@ -135,8 +139,7 @@ void CURRENT_CONTROLLER_BIND_SENSOR(current_controller_t *inst, sensor_controlle
 	}
 }
 
-void CURRENT_CONTROLLER_BIND_SUPERVISOR(current_controller_t *inst,
-                                        supervisor_controller_t *supervisor)
+void CURRENT_CONTROLLER_BIND_SUPERVISOR(current_controller_t *inst, supervisor_controller_t *supervisor)
 {
 	if (inst != NULL)
 	{

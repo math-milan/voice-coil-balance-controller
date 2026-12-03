@@ -30,7 +30,9 @@ void Error_Handler(error_code_t error)
     }
 
     __disable_irq();
-
+    for (;;)
+    {
+    }
 }
 
 error_code_t Error_GetLast(void)

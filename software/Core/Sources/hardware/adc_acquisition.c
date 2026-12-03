@@ -41,6 +41,7 @@
 #include <stdint.h>
 #include "stm32f1xx_hal.h"
 #include "hardware/adc_acquisition.h"
+#include "hardware/gpio_pins.h"
 #include "common/error_handler.h"
 
 /* TIM1 is defined in pwm.c. */
@@ -87,10 +88,11 @@ static void ADC_GPIO_Init(void)
 
     __HAL_RCC_GPIOA_CLK_ENABLE();
 
-    gpio.Pin  = GPIO_PIN_0 | GPIO_PIN_1 | GPIO_PIN_2 |
-                GPIO_PIN_3 | GPIO_PIN_7;
+    gpio.Pin  = GPIO_PIN_ADC_BUS_VOLTAGE | GPIO_PIN_ADC_PT1000 |
+                GPIO_PIN_ADC_ANALOG_A | GPIO_PIN_ADC_ANALOG_B |
+                GPIO_PIN_ADC_SHUNT;
     gpio.Mode = GPIO_MODE_ANALOG;
-    HAL_GPIO_Init(GPIOA, &gpio);
+    HAL_GPIO_Init(GPIO_PIN_ADC_BUS_VOLTAGE_PORT, &gpio);
 }
 
 static void ADC_DMA_Init(void)

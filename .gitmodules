@@ -4,3 +4,6 @@
 [submodule "hardware/KiCadLibary"]
 	path = hardware/KiCadLibary
 	url = https://github.com/math-milan/KiCadLibary
+[submodule "software/Core/ThirdParty/PCF8574-HD44780"]
+	path = software/Core/ThirdParty/PCF8574-HD44780
+	url = https://github.com/v0idv0id/PCF8574-HD44780-LCD.git

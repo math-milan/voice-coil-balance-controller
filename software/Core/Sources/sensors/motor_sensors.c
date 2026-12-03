@@ -6,24 +6,19 @@
 
 #define FILTER_ORDER        1
 
-/*
- * ---------------------------------------------------------------------
- * PLATZHALTER-FILTERKOEFFIZIENTEN  --  HIER ANPASSEN
- * ---------------------------------------------------------------------
- * Erfundener Wert: 1. Ordnung Tiefpass mit Glaettungsfaktor K = 0.25.
- * Glättet das rohe Sinus-/Cosinus-Signal, damit atan2() nicht auf
- * ADC-Rauschen reagiert (kostet eine kleine Phasenverzoegerung).
- * Direktform II transponiert (siehe common/filter.h), Q14 (1.0 == 16384):
- *   y[n] = b0*x[n] + s[0]
- *   s[0] = b1*x[n] - a1*y[n]
- * Fuer einen Tiefpass gilt:  b0 = K,  b1 = 0,  a1 = K - 1
- * (a[0] wird ignoriert, ist 1.0.)  DC-Verstaerkung = 1.
- * Reale Koeffizienten mit iir_coeffs.py berechnen und unten eintragen.
- */
+
+
 #define IIR_ONE       (1 << IIR_COEF_FRAC)   /* 1.0 in Q14 */
-#define FILTER_K_Q14  4096                   /* K = 0.25  -- HIER ANPASSEN */
-static const int32_t input_filter_b[FILTER_ORDER + 1] = {FILTER_K_Q14, 0};
-static const int32_t input_filter_a[FILTER_ORDER + 1] = {IIR_ONE, FILTER_K_Q14 - IIR_ONE};
+
+static const int32_t input_filter_b[FILTER_ORDER + 1] = {
+    (int32_t)(0.0730 * IIR_ONE + 0.5),
+    (int32_t)(0.0730 * IIR_ONE + 0.5)
+};
+
+static const int32_t input_filter_a[FILTER_ORDER + 1] = {
+    IIR_ONE,
+    (int32_t)(-0.8541 * IIR_ONE - 0.5)
+};
 
 /* Normalisiert eine Winkeldifferenz auf [-180000, 180000) mdeg, damit der
  * Uebergang bei +/-180 Grad (bzw. 0/360) keine Scheingeschwindigkeit erzeugt. */

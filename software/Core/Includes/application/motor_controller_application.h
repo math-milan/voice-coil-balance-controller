@@ -9,12 +9,13 @@
 #include "controllers/sensor_controller.h"
 #include "controllers/supervisor_controller.h"
 
-enum motor_controller_state {
-    UNINITIATED,
-    STANDBY,
-    ERROR_CTR,
-    CONTROLLER_ON
-};
+typedef enum {
+    CTR_UNINITIATED = 0,
+    CTR_INITIATED,
+    CTR_READY,
+    CTR_RUN,
+    CTR_ERROR
+} motor_controller_state_t;
 
 typedef struct
 {
@@ -23,19 +24,18 @@ typedef struct
     current_controller_t current;
     motion_controller_t motion;
 
+    motor_controller_state_t state;
     bool initialized;
-
-    
-
+    uint32_t startup_tick;
     uint32_t last_motion_sample_tick;
-    int32_t current_ramp_setpoint_mA;
+
 } motor_controller_application_t;
 
 /*
  * Call after HAL_Init(), system-clock setup, and I2C1 initialization.
  * Initializes the sensors and cascaded motion/current controllers, then
- * starts PWM with the current controller disabled. CAN and display are not
- * initialized or polled by this test application.
+ * starts PWM with the current controller disabled until sensor startup and
+ * current calibration are complete. CAN and display are not initialized or polled.
  */
 bool MOTOR_CONTROLLER_APPLICATION_INIT(
     motor_controller_application_t *inst,

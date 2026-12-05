@@ -22,7 +22,15 @@
  * ANGLE_SENSOR_SINCOS: Sinus/Cosinus-Geber, wertet Kanal A und B aus.
  * ANGLE_SENSOR_ANALOG: analoger Geber, nur Kanal A wird ausgewertet.
  */
-#define ANGLE_SENSOR_TYPE   ANGLE_SENSOR_SINCOS
+#define ANGLE_SENSOR_TYPE   ANGLE_SENSOR_ANALOG
+
+/*
+ * Uebersetzung zwischen Sensorwelle und Wippe (nur fuer ANALOG).
+ * Definition: Sensorumdrehungen pro Wippenumdrehung. Der Sensorwinkel wird
+ * daher mit Nenner / Zaehler multipliziert. 16 / 5 entspricht 3.2.
+ */
+#define ANGLE_SENSOR_GEAR_RATIO_NUMERATOR    16
+#define ANGLE_SENSOR_GEAR_RATIO_DENOMINATOR  5
 
 /*
  * ---------------------------------------------------------------------
@@ -54,6 +62,17 @@
  * Der Menue-Geber (TIM3) arbeitet in Schritten und braucht keine Aufloesung.
  */
 #define ENCODER1_COUNTS_PER_REV     2000
+
+static int32_t angle_sensor_to_rocker(int32_t sensor_value)
+{
+    if (ANGLE_SENSOR_TYPE == ANGLE_SENSOR_ANALOG)
+    {
+        return (int32_t)(((int64_t)sensor_value * ANGLE_SENSOR_GEAR_RATIO_DENOMINATOR) /
+                         ANGLE_SENSOR_GEAR_RATIO_NUMERATOR);
+    }
+
+    return sensor_value;
+}
 
 /* Z-Index (PB12) des Menue-Gebers: setzt dessen Schrittzaehler auf die
  * Referenzlage zurueck. Wird aus der EXTI-ISR aufgerufen. */
@@ -151,8 +170,10 @@ void SENSOR_CONTROLLER_UPDATE_RAW(sensor_controller_t *inst, uint16_t adc_angle_
 
         /* Winkelgeber: Winkel und Winkelgeschwindigkeit aus den ADC-Rohwerten. */
         MOTOR_SENSORS_UPDATE_ANGLE(&inst->motor, adc_angle_a, adc_angle_b, dt_ms);
-        inst->data.angle_mdeg          = MOTOR_SENSORS_GET_ANGLE(&inst->motor);
-        inst->data.angle_velocity_mdps = MOTOR_SENSORS_GET_ANGLE_VELOCITY(&inst->motor);
+        inst->data.angle_mdeg = angle_sensor_to_rocker(
+            MOTOR_SENSORS_GET_ANGLE(&inst->motor));
+        inst->data.angle_velocity_mdps = angle_sensor_to_rocker(
+            MOTOR_SENSORS_GET_ANGLE_VELOCITY(&inst->motor));
         inst->data.angle_valid         = true;
 
         /* Motor-Encoder (TIM2): Position und Drehzahl. */

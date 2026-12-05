@@ -20,7 +20,11 @@ typedef enum
     SUPERVISOR_EVENT_MOSFET_TEMPERATURE_INVALID   = (1u << 6),
     SUPERVISOR_EVENT_MOSFET_OVERTEMPERATURE       = (1u << 7),
     SUPERVISOR_EVENT_PT1000_INVALID               = (1u << 8),
-    SUPERVISOR_EVENT_PT1000_OVERTEMPERATURE       = (1u << 9)
+    SUPERVISOR_EVENT_PT1000_OVERTEMPERATURE       = (1u << 9),
+    SUPERVISOR_EVENT_ANGLE_INVALID                = (1u << 10),
+    SUPERVISOR_EVENT_ANGLE_OUT_OF_RANGE           = (1u << 11),
+    SUPERVISOR_EVENT_ANGLE_VELOCITY_INVALID       = (1u << 12),
+    SUPERVISOR_EVENT_ANGLE_VELOCITY_TOO_HIGH      = (1u << 13)
 } supervisor_event_t;
 
 typedef struct
@@ -31,6 +35,7 @@ typedef struct
     volatile uint32_t regular_active_events;
     volatile uint32_t current_active_events;
     uint32_t overcurrent_confirm_samples;
+    uint32_t motion_confirm_samples;
 } supervisor_controller_t;
 
 void SUPERVISOR_CONTROLLER_INIT(supervisor_controller_t *inst);

@@ -8,8 +8,112 @@
 #include "hardware/serial_telemetry.h"
 
 #define MOTION_INITIAL_POSITION_SETPOINT_MDEG 0
-#define CURRENT_RAMP_STEP_MA 20
-#define CURRENT_TEST_SETPOINT_MA 350
+#define SENSOR_STARTUP_TIMEOUT_MS 1000U
+
+static void motor_controller_update_uninitiated(motor_controller_application_t *inst);
+static void motor_controller_update_initiated(motor_controller_application_t *inst);
+static void motor_controller_update_ready(motor_controller_application_t *inst);
+static void motor_controller_update_run(motor_controller_application_t *inst);
+static void motor_controller_update_error(motor_controller_application_t *inst);
+static void motor_controller_disable(motor_controller_application_t *inst);
+static bool motor_controller_sensors_ready(const sensor_data_t *sensors);
+
+typedef void (*state_maschine_update_t)(motor_controller_application_t *);
+
+static state_maschine_update_t state_maschine_update_func[5] = {
+    &motor_controller_update_uninitiated,
+    &motor_controller_update_initiated,
+    &motor_controller_update_ready,
+    &motor_controller_update_run,
+    &motor_controller_update_error
+};
+
+static void motor_controller_disable(motor_controller_application_t *inst)
+{
+    CURRENT_CONTROLLER_SET_CURRENT_INT_32(&inst->current, 0);
+    CURRENT_CONTROLLER_ENABLE(&inst->current, false);
+    Set_HalfBridge1_Duty(0U);
+    Set_HalfBridge2_Duty(0U);
+}
+
+static bool motor_controller_sensors_ready(const sensor_data_t *sensors)
+{
+    return sensors->angle_valid &&
+           sensors->encoder1_valid &&
+           sensors->current_valid &&
+           sensors->vbus_valid;
+}
+
+static void motor_controller_update_uninitiated(motor_controller_application_t *inst)
+{
+    // motor_controller_disable(inst);
+    // inst->state = CTR_INITIATED;
+}
+
+static void motor_controller_update_initiated(motor_controller_application_t *inst)
+{
+    const sensor_data_t sensors = SENSOR_CONTROLLER_GET_DATA(&inst->sensor);
+
+    if (SUPERVISOR_CONTROLLER_IS_TRIPPED(&inst->supervisor))
+    {
+        motor_controller_disable(inst);
+        inst->state = CTR_ERROR;
+        return;
+    }
+
+    if (CURRENT_CONTROLLER_IS_ZERO_CALIBRATION_COMPLETE(&inst->current) &&
+        motor_controller_sensors_ready(&sensors))
+    {
+        inst->state = CTR_READY;
+        return;
+    }
+
+    if ((HAL_GetTick() - inst->startup_tick) >= SENSOR_STARTUP_TIMEOUT_MS)
+    {
+        motor_controller_disable(inst);
+        inst->state = CTR_ERROR;
+        Error_Handler(ERROR_UNKNOWN);
+    }
+}
+
+static void motor_controller_update_ready(motor_controller_application_t *inst)
+{
+    // inst->state = CTR_RUN;
+}
+
+static void motor_controller_update_run(motor_controller_application_t *inst)
+{
+    const sensor_data_t sensors = SENSOR_CONTROLLER_GET_DATA(&inst->sensor);
+
+    if (SUPERVISOR_CONTROLLER_IS_TRIPPED(&inst->supervisor) ||
+        !motor_controller_sensors_ready(&sensors))
+    {
+        motor_controller_disable(inst);
+        inst->state = CTR_ERROR;
+        return;
+    }
+
+    if (inst->sensor.last_motion_tick == inst->last_motion_sample_tick)
+    {
+        return;
+    }
+
+    inst->last_motion_sample_tick = inst->sensor.last_motion_tick;
+    if (!MOTION_CONTROLLER_UPDATE(&inst->motion, &sensors))
+    {
+        motor_controller_disable(inst);
+        inst->state = CTR_ERROR;
+        return;
+    }
+
+    CURRENT_CONTROLLER_SET_CURRENT_INT_32(&inst->current, inst->motion.current_setpoint_mA);
+    CURRENT_CONTROLLER_ENABLE(&inst->current, true);
+}
+
+static void motor_controller_update_error(motor_controller_application_t *inst)
+{
+    motor_controller_disable(inst);
+}
 
 bool MOTOR_CONTROLLER_APPLICATION_INIT(motor_controller_application_t *inst, I2C_HandleTypeDef *hi2c)
 {
@@ -19,7 +123,10 @@ bool MOTOR_CONTROLLER_APPLICATION_INIT(motor_controller_application_t *inst, I2C
         return false;
     }
 
+    inst->state = CTR_INITIATED;
     inst->initialized = false;
+    inst->startup_tick = HAL_GetTick();
+    inst->last_motion_sample_tick = 0U;
 
     MX_TIM1_Init();
     Set_HalfBridge1_Duty(0U);
@@ -45,18 +152,17 @@ bool MOTOR_CONTROLLER_APPLICATION_INIT(motor_controller_application_t *inst, I2C
     SERIAL_TELEMETRY_INIT();
 
     inst->last_motion_sample_tick = inst->sensor.last_motion_tick;
-    inst->current_ramp_setpoint_mA = 0;
+    inst->startup_tick = HAL_GetTick();
     inst->initialized = true;
 
     CURRENT_CONTROLLER_SET_CURRENT_INT_32(&inst->current, 0);
+    CURRENT_CONTROLLER_CALIBRATE_ZERO(&inst->current);
 
     return true;
 }
 
 void MOTOR_CONTROLLER_APPLICATION_UPDATE(motor_controller_application_t *inst)
 {
-    sensor_data_t sensors;
-
     if ((inst == NULL) || !inst->initialized)
     {
         return;
@@ -64,31 +170,22 @@ void MOTOR_CONTROLLER_APPLICATION_UPDATE(motor_controller_application_t *inst)
 
     SENSOR_CONTROLLER_UPDATE(&inst->sensor);
 
-    sensors = SENSOR_CONTROLLER_GET_DATA(&inst->sensor);
-    SERIAL_TELEMETRY_UPDATE(&sensors);
+    SERIAL_TELEMETRY_UPDATE(&inst->sensor.data, &inst->motion, &inst->current);
 
-    if (SUPERVISOR_CONTROLLER_UPDATE(&inst->supervisor, &sensors))
+    if (SUPERVISOR_CONTROLLER_UPDATE(&inst->supervisor, &inst->sensor.data))
     {
-        CURRENT_CONTROLLER_ENABLE(&inst->current, false);
+        motor_controller_disable(inst);
+        inst->state = CTR_ERROR;
     }
-    else if (inst->sensor.last_motion_tick != inst->last_motion_sample_tick)
-    {
-        inst->last_motion_sample_tick = inst->sensor.last_motion_tick;
 
-        if (inst->current_ramp_setpoint_mA < CURRENT_TEST_SETPOINT_MA)
-        {
-            inst->current_ramp_setpoint_mA += CURRENT_RAMP_STEP_MA;
-            if (inst->current_ramp_setpoint_mA > CURRENT_TEST_SETPOINT_MA)
-            {
-                inst->current_ramp_setpoint_mA = CURRENT_TEST_SETPOINT_MA;
-            }
-        }
-        CURRENT_CONTROLLER_SET_CURRENT_INT_32(&inst->current, inst->current_ramp_setpoint_mA);
-        // if (MOTION_CONTROLLER_UPDATE(&inst->motion, &sensors))
-        // {
-        //     CURRENT_CONTROLLER_SET_CURRENT_INT_32(&inst->current, inst->motion.current_setpoint_mA);
-        // }
+    if ((unsigned int)inst->state >= (sizeof(state_maschine_update_func) / sizeof(state_maschine_update_func[0])))
+    {
+        motor_controller_disable(inst);
+        inst->state = CTR_ERROR;
+        return;
     }
+
+    state_maschine_update_func[(unsigned int)inst->state](inst);
 }
 
 

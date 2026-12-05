@@ -67,6 +67,41 @@ static uint32_t evaluate_regular_events(const sensor_data_t *data)
     }
 #endif
 
+#if SUPERVISOR_REQUIRE_ANGLE_VALID
+    if (!data->angle_valid)
+    {
+        events |= SUPERVISOR_EVENT_ANGLE_INVALID;
+    }
+#endif
+
+#if SUPERVISOR_ANGLE_SOURCE == 0 || SUPERVISOR_ANGLE_SOURCE == 2
+    if (data->angle_valid &&
+        ((data->angle_mdeg < SUPERVISOR_MIN_ANGLE_MDEG) ||
+         (data->angle_mdeg > SUPERVISOR_MAX_ANGLE_MDEG)))
+    {
+        events |= SUPERVISOR_EVENT_ANGLE_OUT_OF_RANGE;
+    }
+
+    if (data->angle_valid &&
+        ((data->angle_velocity_mdps > SUPERVISOR_MAX_ABS_VELOCITY_MDPS) ||
+         (data->angle_velocity_mdps < -SUPERVISOR_MAX_ABS_VELOCITY_MDPS)))
+    {
+        events |= SUPERVISOR_EVENT_ANGLE_VELOCITY_TOO_HIGH;
+    }
+#endif
+
+#if SUPERVISOR_ANGLE_SOURCE == 1 || SUPERVISOR_ANGLE_SOURCE == 2
+    if (!data->encoder1_valid)
+    {
+        events |= SUPERVISOR_EVENT_ANGLE_INVALID;
+    }
+    else if ((data->encoder1_position_mdeg < SUPERVISOR_MIN_ANGLE_MDEG) ||
+             (data->encoder1_position_mdeg > SUPERVISOR_MAX_ANGLE_MDEG))
+    {
+        events |= SUPERVISOR_EVENT_ANGLE_OUT_OF_RANGE;
+    }
+#endif
+
     return events;
 }
 
@@ -136,6 +171,7 @@ void SUPERVISOR_CONTROLLER_INIT(supervisor_controller_t *inst)
     inst->regular_active_events = SUPERVISOR_EVENT_NONE;
     inst->current_active_events = SUPERVISOR_EVENT_NONE;
     inst->overcurrent_confirm_samples = 0U;
+    inst->motion_confirm_samples = 0U;
 }
 
 bool SUPERVISOR_CONTROLLER_UPDATE(supervisor_controller_t *inst,
@@ -146,7 +182,30 @@ bool SUPERVISOR_CONTROLLER_UPDATE(supervisor_controller_t *inst,
         return true;
     }
 
-    publish_events(inst, false, evaluate_regular_events(data));
+    uint32_t events = evaluate_regular_events(data);
+    const uint32_t motion_events =
+        events & (SUPERVISOR_EVENT_ANGLE_OUT_OF_RANGE |
+                  SUPERVISOR_EVENT_ANGLE_VELOCITY_TOO_HIGH);
+
+    if (motion_events != SUPERVISOR_EVENT_NONE)
+    {
+        if (inst->motion_confirm_samples < SUPERVISOR_MOTION_CONFIRM_SAMPLES)
+        {
+            inst->motion_confirm_samples++;
+        }
+    }
+    else
+    {
+        inst->motion_confirm_samples = 0U;
+    }
+
+    if (inst->motion_confirm_samples < SUPERVISOR_MOTION_CONFIRM_SAMPLES)
+    {
+        events &= ~(SUPERVISOR_EVENT_ANGLE_OUT_OF_RANGE |
+                    SUPERVISOR_EVENT_ANGLE_VELOCITY_TOO_HIGH);
+    }
+
+    publish_events(inst, false, events);
 
     return inst->tripped;
 }
@@ -210,6 +269,7 @@ bool SUPERVISOR_CONTROLLER_RESET(supervisor_controller_t *inst,
     inst->regular_active_events = SUPERVISOR_EVENT_NONE;
     inst->current_active_events = SUPERVISOR_EVENT_NONE;
     inst->overcurrent_confirm_samples = 0U;
+    inst->motion_confirm_samples = 0U;
     __set_PRIMASK(primask);
     return true;
 }

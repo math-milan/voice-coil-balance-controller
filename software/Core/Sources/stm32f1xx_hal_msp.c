@@ -31,7 +31,7 @@ void HAL_MspInit(void)
     /* Nur SWD (SWDIO/SWCLK) aktiv lassen, JTAG-Pins PA15/PB3/PB4 als GPIO frei. */
     __HAL_AFIO_REMAP_SWJ_NOJTAG();
 
-    /* Frueher Aus-/Bremszustand: High-Sides LOW, Low-Sides HIGH. */
+    /* UCC27734 inputs are active-high, so keep both switches disabled. */
     GPIO_InitTypeDef GPIO_InitStruct = {0};
     GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
     GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_HIGH;
@@ -45,7 +45,7 @@ void HAL_MspInit(void)
 
     HAL_GPIO_WritePin(GPIO_PIN_PWM_LS1_PORT,
                       GPIO_PIN_PWM_LS1 | GPIO_PIN_PWM_LS2,
-                      GPIO_PIN_SET);
+                      GPIO_PIN_RESET);
     GPIO_InitStruct.Pin = GPIO_PIN_PWM_LS1 | GPIO_PIN_PWM_LS2;
     HAL_GPIO_Init(GPIO_PIN_PWM_LS1_PORT, &GPIO_InitStruct);
 }

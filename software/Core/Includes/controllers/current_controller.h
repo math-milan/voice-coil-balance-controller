@@ -30,6 +30,11 @@ typedef struct {
 	sensor_controller_t *sensor;
 	supervisor_controller_t *supervisor;
 
+	volatile bool zero_calibration_active;
+	volatile uint32_t zero_calibration_count;
+	volatile int32_t zero_calibration_sum;
+	volatile bool zero_calibration_complete;
+
 	volatile int32_t current_setpoint;
 	volatile bool enable;
 
@@ -54,6 +59,13 @@ void CURRENT_CONTROLLER_ENABLE(current_controller_t *inst, bool enable);
 
 /* RUNTIME-CONFIGURATION: Strom-Sollwert zur Laufzeit setzen (mA). */
 void CURRENT_CONTROLLER_SET_CURRENT_INT_32(current_controller_t *inst, int32_t current);
+
+/* Deaktiviert die Bruecke und startet eine Mittelwertkalibrierung fuer 0 A.
+ * Nur im stromlosen Ruhezustand aufrufen. */
+void CURRENT_CONTROLLER_CALIBRATE_ZERO(current_controller_t *inst);
+
+/* Liefert true, wenn die laufende 0-A-Kalibrierung abgeschlossen ist. */
+bool CURRENT_CONTROLLER_IS_ZERO_CALIBRATION_COMPLETE(const current_controller_t *inst);
 
 void CURRENT_CONTROLLER_PROCESS_SAMPLE(current_controller_t *inst, uint16_t raw_current);
 

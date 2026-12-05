@@ -34,6 +34,10 @@ CSV_COLUMNS = (
     "vbus_valid",
     "encoder1_valid",
     "menu_encoder_valid",
+    "position_setpoint_mdeg",
+    "speed_setpoint_mdps",
+    "motion_current_setpoint_mA",
+    "current_setpoint_mA",
 )
 PLOT_SIGNALS = (
     ("Winkel", "angle_mdeg", 0.001, "°", "angle_valid"),
@@ -54,6 +58,10 @@ PLOT_SIGNALS = (
     ("Menü-Richtung", "menu_direction", 1.0, "", "menu_encoder_valid"),
     ("Menü-Indeximpulse", "menu_index_count", 1.0, "", "menu_encoder_valid"),
     ("Overvoltage-IRQ", "overvoltage_irq", 1.0, "Status (0/1)", None),
+    ("Positions-Sollwert", "position_setpoint_mdeg", 0.001, "°", None),
+    ("Geschwindigkeits-Sollwert", "speed_setpoint_mdps", 0.001, "°/s", None),
+    ("Strom-Sollwert Motion", "motion_current_setpoint_mA", 1.0, "mA", None),
+    ("Strom-Sollwert Regler", "current_setpoint_mA", 1.0, "mA", None),
 )
 
 
@@ -231,6 +239,22 @@ class SensorViewer:
             ("Menü-Richtung", "menu_direction", str, "", "menu_encoder_valid"),
             ("Menü-Indeximpulse", "menu_index_count", str, "", "menu_encoder_valid"),
             ("Overvoltage-IRQ", "overvoltage_irq", lambda value: "AKTIV" if value else "Aus", "", None),
+            (
+                "Positions-Sollwert",
+                "position_setpoint_mdeg",
+                lambda value: f"{value / 1000:.3f}",
+                "°",
+                None,
+            ),
+            (
+                "Geschwindigkeits-Sollwert",
+                "speed_setpoint_mdps",
+                lambda value: f"{value / 1000:.3f}",
+                "°/s",
+                None,
+            ),
+            ("Strom-Sollwert Motion", "motion_current_setpoint_mA", str, "mA", None),
+            ("Strom-Sollwert Regler", "current_setpoint_mA", str, "mA", None),
         )
         for label, *_ in self.measurements:
             self.table.insert("", "end", iid=label, values=(label, "—", "", "Warte auf Daten"))

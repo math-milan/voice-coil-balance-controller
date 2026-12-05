@@ -30,7 +30,8 @@ void SERIAL_TELEMETRY_INIT(void)
         "encoder1_position_mdeg,encoder1_rpm,menu_steps,menu_direction,"
         "menu_index_count,overvoltage_irq,angle_valid,current_valid,"
         "pt1000_valid,mosfet_temperature_valid,vbus_valid,encoder1_valid,"
-        "menu_encoder_valid\r\n";
+        "menu_encoder_valid,position_setpoint_mdeg,"
+        "speed_setpoint_mdps,motion_current_setpoint_mA,current_setpoint_mA\r\n";
 
     huart3.Instance = USART3;
     huart3.Init.BaudRate = SERIAL_TELEMETRY_BAUD_RATE;
@@ -51,13 +52,13 @@ void SERIAL_TELEMETRY_INIT(void)
     transmit((const uint8_t *)header, (uint16_t)(sizeof(header) - 1U));
 }
 
-void SERIAL_TELEMETRY_UPDATE(const sensor_data_t *sensors)
+void SERIAL_TELEMETRY_UPDATE(const sensor_data_t *sensors, const motion_controller_t *motion, const current_controller_t *current)
 {
     char line[SERIAL_TELEMETRY_LINE_CAPACITY];
     int length;
     uint32_t now;
 
-    if (sensors == NULL)
+    if ((sensors == NULL) || (motion == NULL) || (current == NULL))
     {
         return;
     }
@@ -72,7 +73,8 @@ void SERIAL_TELEMETRY_UPDATE(const sensor_data_t *sensors)
     length = snprintf(
         line,
         sizeof(line),
-        "%lu,%ld,%ld,%ld,%ld,%ld,%ld,%ld,%ld,%ld,%d,%lu,%u,%u,%u,%u,%u,%u,%u,%u\r\n",
+        "%lu,%ld,%ld,%ld,%ld,%ld,%ld,%ld,%ld,%ld,%d,%lu,%u,%u,%u,%u,%u,%u,%u,%u,"
+        "%ld,%ld,%ld,%ld\r\n",
         (unsigned long)now,
         (long)sensors->angle_mdeg,
         (long)sensors->angle_velocity_mdps,
@@ -92,7 +94,11 @@ void SERIAL_TELEMETRY_UPDATE(const sensor_data_t *sensors)
         (unsigned int)sensors->mosfet_temperature_valid,
         (unsigned int)sensors->vbus_valid,
         (unsigned int)sensors->encoder1_valid,
-        (unsigned int)sensors->menu_encoder_valid);
+        (unsigned int)sensors->menu_encoder_valid,
+        (long)motion->position_setpoint_mdeg,
+        (long)motion->speed_setpoint_mdps,
+        (long)motion->current_setpoint_mA,
+        (long)current->current_setpoint);
 
     if ((length < 0) || ((size_t)length >= sizeof(line)))
     {

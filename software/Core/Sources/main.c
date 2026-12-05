@@ -78,16 +78,8 @@ int main(void)
         for (;;) {}
     }
 
-    HAL_Delay(50);
-    
-    SUPERVISOR_CONTROLLER_RESET(&app.supervisor, &app.sensor.data);
-    CURRENT_CONTROLLER_ENABLE(&app.current, true);
-    
-
     while (1)
     {
-        // LED_Toggle();
-        // HAL_Delay(200);
         MOTOR_CONTROLLER_APPLICATION_UPDATE(&app);
     }
 }

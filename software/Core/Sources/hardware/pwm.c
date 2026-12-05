@@ -43,7 +43,7 @@ static void PWM_Pins_Set_Off(void)
                       GPIO_PIN_RESET);
     HAL_GPIO_WritePin(GPIO_PIN_PWM_LS1_PORT,
                       GPIO_PIN_PWM_LS1 | GPIO_PIN_PWM_LS2,
-                      GPIO_PIN_SET);
+                      GPIO_PIN_RESET);
 
     GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
     GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_HIGH;
@@ -103,11 +103,12 @@ void MX_TIM1_Init(void)
     }
 
     // 3. PWM-Kanäle konfigurieren (Kanal 1 und Kanal 2)
-    sConfigOC.OCMode = TIM_OCMODE_PWM1;
-    sConfigOC.Pulse = 0;                               // Sicherer Startzustand: ausgeschaltet
-    /* Board H/L wiring is crossed, so HS uses CHxN and LS uses CHx. */
-    sConfigOC.OCPolarity = TIM_OCPOLARITY_LOW;
-    sConfigOC.OCNPolarity = TIM_OCNPOLARITY_LOW;
+    sConfigOC.OCMode = TIM_OCMODE_PWM2;
+    sConfigOC.Pulse = 0;                               // PWM2: Low-Side aktiv bei Compare 0
+    /* Reverse the compare phase, not the output polarity, so dead-time
+       remains non-overlapping at the active-high gate-driver inputs. */
+    sConfigOC.OCPolarity = TIM_OCPOLARITY_HIGH;
+    sConfigOC.OCNPolarity = TIM_OCNPOLARITY_HIGH;
     sConfigOC.OCFastMode = TIM_OCFAST_DISABLE;
     sConfigOC.OCIdleState = TIM_OCIDLESTATE_RESET;
     sConfigOC.OCNIdleState = TIM_OCNIDLESTATE_RESET;
@@ -184,7 +185,7 @@ void Motor_PWM_Stop(void)
     __HAL_TIM_SET_COUNTER(&htim1, 0);
     __HAL_TIM_DISABLE(&htim1);
 
-    /* Abschalt-/Bremszustand: High-Sides LOW, Low-Sides HIGH. */
+    /* Active-high gate-driver inputs: keep both sides disabled. */
     PWM_Pins_Set_Off();
 }
 

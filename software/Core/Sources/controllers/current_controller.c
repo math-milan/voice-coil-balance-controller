@@ -25,6 +25,7 @@
 #define PI_KI 12788   /* Q16: Ki*Ts = 0.195122 */
 
 #define FILTER_ORDER 1
+#define CURRENT_ZERO_CALIBRATION_SAMPLES 256U
 
 /*
  * ---------------------------------------------------------------------
@@ -54,6 +55,21 @@ static void current_update_cb(uint16_t current, void *context){
 
 	int32_t filtered = iir_update(&inst->current_filter, current);
 
+	if (inst->zero_calibration_active)
+	{
+		inst->zero_calibration_sum += current;
+		inst->zero_calibration_count++;
+
+		if (inst->zero_calibration_count >= CURRENT_ZERO_CALIBRATION_SAMPLES)
+		{
+			const int32_t raw_zero =
+				(inst->zero_calibration_sum + (int32_t)(CURRENT_ZERO_CALIBRATION_SAMPLES / 2U)) /
+				(int32_t)CURRENT_ZERO_CALIBRATION_SAMPLES;
+			CALIBRATION_SET_ZERO(&inst->cal, raw_zero);
+			inst->zero_calibration_active = false;
+			inst->zero_calibration_complete = true;
+		}
+	}
 
 	int32_t measured = CALIBRATION_RAW_TO_PHYSICAL(&inst->cal, filtered);
 
@@ -126,6 +142,10 @@ void CURRENT_CONTROLLER_INIT(current_controller_t *inst){
 	inst->current_setpoint = 0;
 	inst->last_output = 0;
 	inst->last_error  = 0;
+	inst->zero_calibration_active = false;
+	inst->zero_calibration_count = 0U;
+	inst->zero_calibration_sum = 0;
+	inst->zero_calibration_complete = false;
 
 	ADC_RegisterCurrentCallback(current_update_cb, inst);
 
@@ -174,6 +194,7 @@ void CURRENT_CONTROLLER_ENABLE(current_controller_t *inst, bool enable)
 	}
 
 	const bool next_enable = enable &&
+		inst->zero_calibration_complete &&
 		((inst->supervisor == NULL) ||
 		 !SUPERVISOR_CONTROLLER_IS_TRIPPED(inst->supervisor));
 
@@ -182,6 +203,29 @@ void CURRENT_CONTROLLER_ENABLE(current_controller_t *inst, bool enable)
 		pi_reset(&inst->pi, 0);
 	}
 	inst->enable = next_enable;
+}
+
+void CURRENT_CONTROLLER_CALIBRATE_ZERO(current_controller_t *inst)
+{
+	if (inst == NULL)
+	{
+		return;
+	}
+
+	CURRENT_CONTROLLER_ENABLE(inst, false);
+	Set_HalfBridge1_Duty(0U);
+	Set_HalfBridge2_Duty(0U);
+
+	inst->zero_calibration_active = false;
+	inst->zero_calibration_count = 0U;
+	inst->zero_calibration_sum = 0;
+	inst->zero_calibration_complete = false;
+	inst->zero_calibration_active = true;
+}
+
+bool CURRENT_CONTROLLER_IS_ZERO_CALIBRATION_COMPLETE(const current_controller_t *inst)
+{
+	return (inst != NULL) && inst->zero_calibration_complete;
 }
 
 void CURRENT_CONTROLLER_SET_CURRENT_INT_32(current_controller_t *inst, int32_t current)

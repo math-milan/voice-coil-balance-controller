@@ -89,13 +89,13 @@ static void current_update_cb(uint16_t current, void *context){
     // 4. H-Brücke ansteuern
     if (inst->enable && output > 0)
     {
-        Set_HalfBridge1_Duty(output);
-        Set_HalfBridge2_Duty(0);
+        Set_HalfBridge1_Duty(0);
+        Set_HalfBridge2_Duty(output);
     }
     else if (inst->enable && output < 0)
     {
-        Set_HalfBridge1_Duty(0);
-        Set_HalfBridge2_Duty(-output);
+        Set_HalfBridge1_Duty(-output);
+        Set_HalfBridge2_Duty(0);
     }
     else
     {
@@ -173,9 +173,15 @@ void CURRENT_CONTROLLER_ENABLE(current_controller_t *inst, bool enable)
 		return;
 	}
 
-	inst->enable = enable &&
+	const bool next_enable = enable &&
 		((inst->supervisor == NULL) ||
 		 !SUPERVISOR_CONTROLLER_IS_TRIPPED(inst->supervisor));
+
+	if (inst->enable && !next_enable)
+	{
+		pi_reset(&inst->pi, 0);
+	}
+	inst->enable = next_enable;
 }
 
 void CURRENT_CONTROLLER_SET_CURRENT_INT_32(current_controller_t *inst, int32_t current)

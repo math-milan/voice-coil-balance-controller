@@ -15,15 +15,15 @@
 #define GPIO_PIN_ADC_SHUNT_PORT         GPIOA
 #define GPIO_PIN_ADC_SHUNT              GPIO_PIN_7
 
-/* TIM1: H-bridge PWM outputs */
-#define GPIO_PIN_PWM_HS1_PORT           GPIOA
-#define GPIO_PIN_PWM_HS1                GPIO_PIN_8
-#define GPIO_PIN_PWM_HS2_PORT           GPIOA
-#define GPIO_PIN_PWM_HS2                GPIO_PIN_9
-#define GPIO_PIN_PWM_LS1_PORT           GPIOB
-#define GPIO_PIN_PWM_LS1                GPIO_PIN_13
-#define GPIO_PIN_PWM_LS2_PORT           GPIOB
-#define GPIO_PIN_PWM_LS2                GPIO_PIN_14
+/* Board H/L wiring is crossed relative to TIM1: HS uses CHxN, LS uses CHx. */
+#define GPIO_PIN_PWM_HS1_PORT           GPIOB
+#define GPIO_PIN_PWM_HS1                GPIO_PIN_13
+#define GPIO_PIN_PWM_HS2_PORT           GPIOB
+#define GPIO_PIN_PWM_HS2                GPIO_PIN_14
+#define GPIO_PIN_PWM_LS1_PORT           GPIOA
+#define GPIO_PIN_PWM_LS1                GPIO_PIN_8
+#define GPIO_PIN_PWM_LS2_PORT           GPIOA
+#define GPIO_PIN_PWM_LS2                GPIO_PIN_9
 
 /* Incremental encoders */
 #define GPIO_PIN_ENCODER1_CH1_PORT      GPIOA
@@ -47,9 +47,9 @@
 
 /* I2C1 and OLED/TMP102 */
 #define GPIO_PIN_I2C1_SCL_PORT          GPIOB
-#define GPIO_PIN_I2C1_SCL               GPIO_PIN_6
+#define GPIO_PIN_I2C1_SCL               GPIO_PIN_8
 #define GPIO_PIN_I2C1_SDA_PORT          GPIOB
-#define GPIO_PIN_I2C1_SDA               GPIO_PIN_7
+#define GPIO_PIN_I2C1_SDA               GPIO_PIN_9
 
 /* CAN1 */
 #define GPIO_PIN_CAN_RX_PORT            GPIOA
@@ -57,8 +57,14 @@
 #define GPIO_PIN_CAN_TX_PORT            GPIOA
 #define GPIO_PIN_CAN_TX                 GPIO_PIN_12
 
+/* USART3 serial telemetry */
+#define GPIO_PIN_USART3_TX_PORT         GPIOB
+#define GPIO_PIN_USART3_TX              GPIO_PIN_10
+#define GPIO_PIN_USART3_RX_PORT         GPIOB
+#define GPIO_PIN_USART3_RX              GPIO_PIN_11
+
 /* Status LED (active low) */
-#define GPIO_PIN_STATUS_LED_PORT        GPIOC
-#define GPIO_PIN_STATUS_LED             GPIO_PIN_13
+#define GPIO_PIN_STATUS_LED_PORT        GPIOA
+#define GPIO_PIN_STATUS_LED             GPIO_PIN_10
 
 #endif /* HARDWARE_GPIO_PINS_H_ */

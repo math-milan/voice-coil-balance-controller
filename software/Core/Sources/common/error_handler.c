@@ -25,8 +25,7 @@ void Error_Handler(error_code_t error)
     }
     if (htim1.Instance == TIM1)
     {
-        Set_HalfBridge1_Duty(0);
-        Set_HalfBridge2_Duty(0);
+        Motor_PWM_Stop();
     }
 
     __disable_irq();

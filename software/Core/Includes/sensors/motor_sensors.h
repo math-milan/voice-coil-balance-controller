@@ -111,10 +111,10 @@ int32_t MOTOR_SENSORS_GET_POSITION(const motor_sensors_t *inst);
 /// @brief  Encoder-Drehzahl in Umdrehungen pro Minute.
 int32_t MOTOR_SENSORS_GET_RPM(const motor_sensors_t *inst);
 
-/// @brief  Setzt die aktuelle Winkelposition als neuen Nullpunkt (0 mdeg).
+/// @brief  RUNTIME-CONFIGURATION: Setzt die aktuelle Winkelposition als neuen Nullpunkt (0 mdeg).
 void MOTOR_SENSORS_SET_ANGLE_ZERO(motor_sensors_t *inst);
 
-/// @brief  Setzt die aktuelle Encoder-Position als neuen Nullpunkt (0 mdeg).
+/// @brief  RUNTIME-CONFIGURATION: Setzt die aktuelle Encoder-Position als neuen Nullpunkt (0 mdeg).
 void MOTOR_SENSORS_SET_ENCODER_ZERO(motor_sensors_t *inst);
 
 #endif /* MOTOR_SENSORS_H_ */

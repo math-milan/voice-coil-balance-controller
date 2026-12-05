@@ -135,6 +135,7 @@ void SUPERVISOR_CONTROLLER_INIT(supervisor_controller_t *inst)
     inst->tripped = false;
     inst->regular_active_events = SUPERVISOR_EVENT_NONE;
     inst->current_active_events = SUPERVISOR_EVENT_NONE;
+    inst->overcurrent_confirm_samples = 0U;
 }
 
 bool SUPERVISOR_CONTROLLER_UPDATE(supervisor_controller_t *inst,
@@ -153,12 +154,33 @@ bool SUPERVISOR_CONTROLLER_UPDATE(supervisor_controller_t *inst,
 bool SUPERVISOR_CONTROLLER_UPDATE_CURRENT(supervisor_controller_t *inst,
                                           const sensor_data_t *data)
 {
+    uint32_t events;
+
     if (inst == NULL)
     {
         return true;
     }
 
-    publish_events(inst, true, evaluate_current_events(data));
+    events = evaluate_current_events(data);
+
+    if ((events & SUPERVISOR_EVENT_OVERCURRENT) != 0U)
+    {
+        if (inst->overcurrent_confirm_samples < SUPERVISOR_OVERCURRENT_CONFIRM_SAMPLES)
+        {
+            inst->overcurrent_confirm_samples++;
+        }
+    }
+    else
+    {
+        inst->overcurrent_confirm_samples = 0U;
+    }
+
+    if (inst->overcurrent_confirm_samples < SUPERVISOR_OVERCURRENT_CONFIRM_SAMPLES)
+    {
+        events &= ~SUPERVISOR_EVENT_OVERCURRENT;
+    }
+
+    publish_events(inst, true, events);
 
     return inst->tripped;
 }
@@ -187,6 +209,7 @@ bool SUPERVISOR_CONTROLLER_RESET(supervisor_controller_t *inst,
     inst->tripped = false;
     inst->regular_active_events = SUPERVISOR_EVENT_NONE;
     inst->current_active_events = SUPERVISOR_EVENT_NONE;
+    inst->overcurrent_confirm_samples = 0U;
     __set_PRIMASK(primask);
     return true;
 }

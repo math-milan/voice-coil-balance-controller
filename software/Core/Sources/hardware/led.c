@@ -5,9 +5,9 @@ void LED_Init(void)
 {
     GPIO_InitTypeDef gpio = {0};
 
-    __HAL_RCC_GPIOC_CLK_ENABLE();
+    __HAL_RCC_GPIOA_CLK_ENABLE();
 
-    /* PC13 drives the status LED active low; initialize it off. */
+    /* PA10 drives the status LED active low; initialize it off. */
     HAL_GPIO_WritePin(GPIO_PIN_STATUS_LED_PORT, GPIO_PIN_STATUS_LED, GPIO_PIN_SET);
 
     gpio.Pin   = GPIO_PIN_STATUS_LED;
@@ -21,6 +21,7 @@ void LED_On(void)
 {
     HAL_GPIO_WritePin(GPIO_PIN_STATUS_LED_PORT, GPIO_PIN_STATUS_LED, GPIO_PIN_RESET);
 }
+
 
 void LED_Off(void)
 {

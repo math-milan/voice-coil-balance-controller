@@ -6,6 +6,7 @@
 #include "application/motor_controller_application.h"
 #include "common/error_handler.h"
 
+#include "hardware/led.h"
 
 static void SystemClock_Config(void)
 {
@@ -15,18 +16,17 @@ static void SystemClock_Config(void)
     osc.OscillatorType = RCC_OSCILLATORTYPE_HSE;
     osc.HSEState = RCC_HSE_ON;
     osc.HSEPredivValue = RCC_HSE_PREDIV_DIV1;
-    osc.HSIState = RCC_HSI_ON;
     osc.PLL.PLLState = RCC_PLL_ON;
     osc.PLL.PLLSource = RCC_PLLSOURCE_HSE;
     osc.PLL.PLLMUL = RCC_PLL_MUL6;
-    if (HAL_RCC_OscConfig(&osc) != HAL_OK)
+    HAL_StatusTypeDef result = HAL_RCC_OscConfig(&osc);
+    if (result != HAL_OK)
     {
         Error_Handler(ERROR_UNKNOWN);
         for (;;) {}
     }
-
-    clk.ClockType = RCC_CLOCKTYPE_HCLK | RCC_CLOCKTYPE_SYSCLK |
-                    RCC_CLOCKTYPE_PCLK1 | RCC_CLOCKTYPE_PCLK2;
+ 
+    clk.ClockType = RCC_CLOCKTYPE_HCLK | RCC_CLOCKTYPE_SYSCLK | RCC_CLOCKTYPE_PCLK1 | RCC_CLOCKTYPE_PCLK2;
     clk.SYSCLKSource = RCC_SYSCLKSOURCE_PLLCLK;
     clk.AHBCLKDivider = RCC_SYSCLK_DIV1;
     clk.APB1CLKDivider = RCC_HCLK_DIV2;
@@ -39,7 +39,7 @@ static void SystemClock_Config(void)
 }
 
 static void I2C1_Init(I2C_HandleTypeDef *hi2c)
-{
+{    
     hi2c->Instance = I2C1;
     hi2c->Init.ClockSpeed = 100000U;
     hi2c->Init.DutyCycle = I2C_DUTYCYCLE_2;
@@ -65,8 +65,10 @@ int main(void)
     }
     SystemClock_Config();
 
-    I2C_HandleTypeDef hi2c1;
+    I2C_HandleTypeDef hi2c1 = {0};
     I2C1_Init(&hi2c1);
+
+    LED_Init();
 
     motor_controller_application_t app;
 
@@ -76,8 +78,16 @@ int main(void)
         for (;;) {}
     }
 
+    HAL_Delay(50);
+    
+    SUPERVISOR_CONTROLLER_RESET(&app.supervisor, &app.sensor.data);
+    CURRENT_CONTROLLER_ENABLE(&app.current, true);
+    
+
     while (1)
     {
+        // LED_Toggle();
+        // HAL_Delay(200);
         MOTOR_CONTROLLER_APPLICATION_UPDATE(&app);
     }
 }

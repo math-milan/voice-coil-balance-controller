@@ -20,7 +20,8 @@ typedef struct
 
 bool MOTION_CONTROLLER_INIT(motion_controller_t *inst);
 
-/* Position is relative to the encoder origin and measured in millidegrees. */
+/* RUNTIME-CONFIGURATION: Positions-Sollwert setzen.
+ * Position is relative to the encoder origin and measured in millidegrees. */
 void MOTION_CONTROLLER_SET_POSITION_SETPOINT(motion_controller_t *inst,
                                               int32_t position_mdeg);
 

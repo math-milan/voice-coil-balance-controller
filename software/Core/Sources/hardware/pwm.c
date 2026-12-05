@@ -1,6 +1,7 @@
 #include "hardware/pwm.h"
 #include "common/error_handler.h"
 #include "hardware/adc_acquisition.h"
+#include "hardware/gpio_pins.h"
 #include <stm32f1xx_hal_tim.h>
 
 // Trigger-Positionen in TIM1-Ticks (1 Tick = 13,9 ns); ARR = 3600 = Spitze
@@ -12,8 +13,47 @@
 #define CCR3_REG_TRIGGER      (PWM_ARR - 125u)               // PWM1: steigende Flanke beim Herunterzählen
 #define PWM_CCR_MIN   100u
 #define PWM_CCR_MAX  2800u
+#define PWM_DEADTIME_REG 22u  /* 22 Timer-Ticks * 13,889 ns = 305,6 ns */
 
 TIM_HandleTypeDef htim1;
+
+static void PWM_Pins_Set_AF(void)
+{
+    GPIO_InitTypeDef GPIO_InitStruct = {0};
+
+    __HAL_RCC_GPIOA_CLK_ENABLE();
+    __HAL_RCC_GPIOB_CLK_ENABLE();
+
+    GPIO_InitStruct.Mode = GPIO_MODE_AF_PP;
+    GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_HIGH;
+    GPIO_InitStruct.Pull = GPIO_NOPULL;
+    GPIO_InitStruct.Pin = GPIO_PIN_PWM_HS1 | GPIO_PIN_PWM_HS2;
+    HAL_GPIO_Init(GPIO_PIN_PWM_HS1_PORT, &GPIO_InitStruct);
+
+    GPIO_InitStruct.Pin = GPIO_PIN_PWM_LS1 | GPIO_PIN_PWM_LS2;
+    HAL_GPIO_Init(GPIO_PIN_PWM_LS1_PORT, &GPIO_InitStruct);
+}
+
+static void PWM_Pins_Set_Off(void)
+{
+    GPIO_InitTypeDef GPIO_InitStruct = {0};
+
+    HAL_GPIO_WritePin(GPIO_PIN_PWM_HS1_PORT,
+                      GPIO_PIN_PWM_HS1 | GPIO_PIN_PWM_HS2,
+                      GPIO_PIN_RESET);
+    HAL_GPIO_WritePin(GPIO_PIN_PWM_LS1_PORT,
+                      GPIO_PIN_PWM_LS1 | GPIO_PIN_PWM_LS2,
+                      GPIO_PIN_SET);
+
+    GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
+    GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_HIGH;
+    GPIO_InitStruct.Pull = GPIO_NOPULL;
+    GPIO_InitStruct.Pin = GPIO_PIN_PWM_HS1 | GPIO_PIN_PWM_HS2;
+    HAL_GPIO_Init(GPIO_PIN_PWM_HS1_PORT, &GPIO_InitStruct);
+
+    GPIO_InitStruct.Pin = GPIO_PIN_PWM_LS1 | GPIO_PIN_PWM_LS2;
+    HAL_GPIO_Init(GPIO_PIN_PWM_LS1_PORT, &GPIO_InitStruct);
+}
 
 /**
  * @brief  Initialisiert TIM1 für 10 kHz PWM (Center-Aligned) mit 2 Halbbrücken,
@@ -64,9 +104,10 @@ void MX_TIM1_Init(void)
 
     // 3. PWM-Kanäle konfigurieren (Kanal 1 und Kanal 2)
     sConfigOC.OCMode = TIM_OCMODE_PWM1;
-    sConfigOC.Pulse = 1800;                            // Initialer Duty Cycle: 50% (1800 / 3600)
-    sConfigOC.OCPolarity = TIM_OCPOLARITY_HIGH;
-    sConfigOC.OCNPolarity = TIM_OCNPOLARITY_HIGH;      // Komplementärer Ausgang Polarität
+    sConfigOC.Pulse = 0;                               // Sicherer Startzustand: ausgeschaltet
+    /* Board H/L wiring is crossed, so HS uses CHxN and LS uses CHx. */
+    sConfigOC.OCPolarity = TIM_OCPOLARITY_LOW;
+    sConfigOC.OCNPolarity = TIM_OCNPOLARITY_LOW;
     sConfigOC.OCFastMode = TIM_OCFAST_DISABLE;
     sConfigOC.OCIdleState = TIM_OCIDLESTATE_RESET;
     sConfigOC.OCNIdleState = TIM_OCNIDLESTATE_RESET;
@@ -86,10 +127,10 @@ void MX_TIM1_Init(void)
     sBreakDeadTimeConfig.OffStateRunMode = TIM_OSSR_ENABLE;
     sBreakDeadTimeConfig.OffStateIDLEMode = TIM_OSSI_ENABLE;
     sBreakDeadTimeConfig.LockLevel = TIM_LOCKLEVEL_1;
-    sBreakDeadTimeConfig.DeadTime = 22;                // Totzeit in Takten (72 Takte bei 72 MHz = 1.0 µs Dead-Time) -> 300ns deadtime -> 22
+    sBreakDeadTimeConfig.DeadTime = PWM_DEADTIME_REG;
     sBreakDeadTimeConfig.BreakState = TIM_BREAK_DISABLE;
     sBreakDeadTimeConfig.BreakPolarity = TIM_BREAKPOLARITY_HIGH;
-    sBreakDeadTimeConfig.AutomaticOutput = TIM_AUTOMATICOUTPUT_ENABLE; // Wichtig für TIM1 (MOE Bit automatisch setzen)
+    sBreakDeadTimeConfig.AutomaticOutput = TIM_AUTOMATICOUTPUT_DISABLE;
 
     if (HAL_TIMEx_ConfigBreakDeadTime(&htim1, &sBreakDeadTimeConfig) != HAL_OK)
     {
@@ -106,8 +147,19 @@ void MX_TIM1_Init(void)
  */
 void Motor_PWM_Start(void)
 {
-    ADC_Acquisition_Start();                 // ADC zuerst scharf schalten
+    PWM_Pins_Set_AF();
     __HAL_TIM_SET_COUNTER(&htim1, 0);
+
+    /* Freigeben der Compare-Kanaele, damit TIM1 CC3/CC4 fuer den ADC
+       als externe Trigger erzeugt werden koennen. */
+    if (HAL_TIM_OC_Start(&htim1, TIM_CHANNEL_3) != HAL_OK)
+    {
+        Error_Handler(ERROR_PWM_INIT);
+    }
+    if (HAL_TIM_OC_Start(&htim1, TIM_CHANNEL_4) != HAL_OK)
+    {
+        Error_Handler(ERROR_PWM_INIT);
+    }
 
     // Alle Kanäle in einem Schritt freigeben, danach Zähler und MOE starten
     htim1.Instance->CCER |= TIM_CCER_CC1E  | TIM_CCER_CC1NE |
@@ -117,14 +169,34 @@ void Motor_PWM_Start(void)
     __HAL_TIM_ENABLE(&htim1);
 }
 
+void Motor_PWM_Stop(void)
+{
+    if (htim1.Instance != TIM1)
+    {
+        return;
+    }
+
+    __HAL_TIM_MOE_DISABLE(&htim1);
+    htim1.Instance->CCER &= ~(TIM_CCER_CC1E | TIM_CCER_CC1NE |
+                              TIM_CCER_CC2E | TIM_CCER_CC2NE);
+    __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_1, 0);
+    __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_2, 0);
+    __HAL_TIM_SET_COUNTER(&htim1, 0);
+    __HAL_TIM_DISABLE(&htim1);
+
+    /* Abschalt-/Bremszustand: High-Sides LOW, Low-Sides HIGH. */
+    PWM_Pins_Set_Off();
+}
 
 // Hilfsfunktionen zum Anpassen der Duty Cycles zur Laufzeit
 void Set_HalfBridge1_Duty(uint32_t duty)
 {
-    __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_1, duty);
+    __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_1,
+                          (duty > PWM_CCR_MAX) ? PWM_CCR_MAX : duty);
 }
 
 void Set_HalfBridge2_Duty(uint32_t duty)
 {
-    __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_2, duty);
+    __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_2,
+                          (duty > PWM_CCR_MAX) ? PWM_CCR_MAX : duty);
 }

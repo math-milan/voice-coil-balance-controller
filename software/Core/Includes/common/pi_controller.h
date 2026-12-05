@@ -13,7 +13,8 @@
  *   in Richtung des Fehlers saturiert ist) plus Integratorbegrenzung
  * - Ueberlaufschutz per Konstruktion: pi_init() berechnet aus den Verstaerkungen
  *   den maximal zulaessigen Betrag des Fehlers (e_lim); der Fehler wird darauf
- *   begrenzt, kein Zwischenergebnis kann ueberlaufen.
+ *   begrenzt. Akkumulator und Stellgroesse werden zusätzlich saturierend
+ *   zusammengezählt, damit keine 32-Bit-Zwischenergebnisse umbrechen.
  * - Eingaenge (soll, ist) werden auf +-2^29 begrenzt, typisch sind ADC-Werte
  * - Das Update enthaelt keine Subtraktion und keine Multiplikation mit 64 Bit
  */
@@ -49,7 +50,8 @@ pi_status_t pi_init(pi_ctrl_t *p, int32_t kp, int32_t ki, int32_t out_min, int32
 /* Integrator so setzen, dass der Regler bei e = 0 gerade "value" ausgibt (stossfreies Einschalten). */
 void pi_reset(pi_ctrl_t *p, int32_t value);
 
-/* Verstaerkungen (Q16) zur Laufzeit aendern. Der Integrator und die Ausgangs-
+/* RUNTIME-CONFIGURATION: Verstaerkungen (Q16) zur Laufzeit aendern.
+ * Der Integrator und die Ausgangs-
  * grenzen bleiben erhalten; nur kp/ki sowie die abgeleiteten Grenzen (i_lim,
  * e_lim) werden neu berechnet. Rueckgabe wie pi_init(). Wird fuer das Tuning
  * ueber CAN (Rahmen 0x210) verwendet. */

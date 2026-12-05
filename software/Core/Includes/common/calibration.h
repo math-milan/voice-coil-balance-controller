@@ -40,7 +40,7 @@ typedef struct
 bool CALIBRATION_INIT(calibration_t *cal, calibration_type_t type);
 int32_t CALIBRATION_RAW_TO_PHYSICAL(calibration_t *cal, int32_t raw);
 
-/* Setzt den Nullpunkt neu: der Rohwert raw_zero liefert danach die
+/* RUNTIME-CONFIGURATION: Setzt den Nullpunkt neu: der Rohwert raw_zero liefert danach die
  * physikalische Groesse 0. Der Anstieg (slope) bleibt unveraendert. */
 void CALIBRATION_SET_ZERO(calibration_t *cal, int32_t raw_zero);
 

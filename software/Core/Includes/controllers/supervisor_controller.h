@@ -30,6 +30,7 @@ typedef struct
     volatile bool tripped;
     volatile uint32_t regular_active_events;
     volatile uint32_t current_active_events;
+    uint32_t overcurrent_confirm_samples;
 } supervisor_controller_t;
 
 void SUPERVISOR_CONTROLLER_INIT(supervisor_controller_t *inst);

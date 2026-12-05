@@ -28,6 +28,46 @@ static int32_t pi_abs(int32_t v)
     return (v < 0) ? -v : v;    /* nur fuer begrenzte Werte (|v| <= 2^30) */
 }
 
+static int32_t pi_saturating_add(int32_t a, int32_t b)
+{
+    if (b > 0)
+    {
+        if (a > (INT32_MAX - b))
+        {
+            return INT32_MAX;
+        }
+    }
+    else if (b < 0)
+    {
+        if (a < (INT32_MIN - b))
+        {
+            return INT32_MIN;
+        }
+    }
+
+    return a + b;
+}
+
+static int32_t pi_saturating_sub(int32_t a, int32_t b)
+{
+    if (b > 0)
+    {
+        if (a < (INT32_MIN + b))
+        {
+            return INT32_MIN;
+        }
+    }
+    else if (b < 0)
+    {
+        if (a > (INT32_MAX + b))
+        {
+            return INT32_MAX;
+        }
+    }
+
+    return a - b;
+}
+
 pi_status_t pi_init(pi_ctrl_t *p, int32_t kp, int32_t ki, int32_t out_min, int32_t out_max)
 {
     pi_status_t status = PI_ERR_PARAM;
@@ -104,15 +144,21 @@ int32_t pi_update(pi_ctrl_t *p, int32_t setpoint, int32_t measurement)
     const int32_t r   = pi_clamp(setpoint, -PI_IN_MAX, PI_IN_MAX);
     const int32_t y   = pi_clamp(measurement, -PI_IN_MAX, PI_IN_MAX);
     const int32_t e   = pi_clamp(r + (-y), -p->e_lim, p->e_lim);
-    const int32_t tmp = pi_clamp(p->integ + (p->ki * e), -p->i_lim, p->i_lim);
-    int32_t out = ((p->kp * e) + tmp + PI_ROUND) >> PI_GAIN_FRAC;   /* arithmetischer Shift (GCC/ARM: ok) */
+    const int32_t tmp = pi_clamp(pi_saturating_add(p->integ, p->ki * e),
+                                 -p->i_lim, p->i_lim);
+    int32_t acc = pi_saturating_add(p->kp * e, tmp);
+    int32_t out;
+
+    acc = (acc >= 0) ? pi_saturating_add(acc, PI_ROUND)
+                     : pi_saturating_sub(acc, PI_ROUND);
+    out = acc >> PI_GAIN_FRAC;
 
     /* Anti-Windup: Integrator nur uebernehmen, wenn der Ausgang nicht
-     * in Richtung des Fehlers saturiert ist. */
+     * in Richtung des Fehlers weiter gesättigt ist. */
     if (out > p->out_max)
     {
         out = p->out_max;
-        if (e < 0)
+        if (e <= 0)
         {
             p->integ = tmp;
         }
@@ -120,7 +166,7 @@ int32_t pi_update(pi_ctrl_t *p, int32_t setpoint, int32_t measurement)
     else if (out < p->out_min)
     {
         out = p->out_min;
-        if (e > 0)
+        if (e >= 0)
         {
             p->integ = tmp;
         }

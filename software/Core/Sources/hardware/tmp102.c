@@ -57,8 +57,7 @@
 /* ========================================================================== */
 /* 2. Hardwarezugriff (HAL)                                                   */
 /* ========================================================================== */
-static Tmp102_Status_t tmp102_map_hal_status(I2C_HandleTypeDef *hi2c,
-                                             HAL_StatusTypeDef hal_status)
+static Tmp102_Status_t tmp102_map_hal_status(I2C_HandleTypeDef *hi2c, HAL_StatusTypeDef hal_status)
 {
     Tmp102_Status_t status;
     uint32_t err;
@@ -114,8 +113,7 @@ static Tmp102_Status_t tmp102_check_dev(const Tmp102_Handle_t *dev)
 }
 
 /* Pointer schreiben, dann 2 Byte lesen: START, ADDR+W, Pointer, RESTART, ADDR+R, 2 Byte */
-static Tmp102_Status_t tmp102_read_reg16(const Tmp102_Handle_t *dev, uint8_t reg,
-                                         uint16_t *value)
+static Tmp102_Status_t tmp102_read_reg16(const Tmp102_Handle_t *dev, uint8_t reg, uint16_t *value)
 {
     uint8_t buf[2] = { 0U, 0U };
     HAL_StatusTypeDef hal_status;
@@ -132,8 +130,7 @@ static Tmp102_Status_t tmp102_read_reg16(const Tmp102_Handle_t *dev, uint8_t reg
 }
 
 /* START, ADDR+W, Pointer, MSB, LSB, STOP */
-static Tmp102_Status_t tmp102_write_reg16(const Tmp102_Handle_t *dev, uint8_t reg,
-                                          uint16_t value)
+static Tmp102_Status_t tmp102_write_reg16(const Tmp102_Handle_t *dev, uint8_t reg, uint16_t value)
 {
     uint8_t buf[2];
     HAL_StatusTypeDef hal_status;
@@ -179,8 +176,7 @@ static uint16_t tmp102_build_config(const Tmp102_Config_t *cfg)
 /* ========================================================================== */
 /* 3. Temperaturumrechnung (ohne Hardwarezugriff)                             */
 /* ========================================================================== */
-Tmp102_Status_t Tmp102_DecodeTemperature(uint16_t raw_word, bool extended,
-                                         int16_t *lsb16)
+Tmp102_Status_t Tmp102_DecodeTemperature(uint16_t raw_word, bool extended, int16_t *lsb16)
 {
     Tmp102_Status_t status = TMP102_OK;
     int32_t value = 0;
@@ -242,15 +238,13 @@ float Tmp102_LsbToCelsius(int16_t lsb16)
 /* ========================================================================== */
 /* 4. Öffentliche API                                                         */
 /* ========================================================================== */
-Tmp102_Status_t Tmp102_Init(Tmp102_Handle_t *dev, I2C_HandleTypeDef *hi2c,
-                            uint8_t addr7, const Tmp102_Config_t *cfg)
+Tmp102_Status_t Tmp102_Init(Tmp102_Handle_t *dev, I2C_HandleTypeDef *hi2c, uint8_t addr7, const Tmp102_Config_t *cfg)
 {
     Tmp102_Status_t status = TMP102_OK;
     HAL_StatusTypeDef hal_status;
     uint16_t cfg_word = 0U;
 
-    if ((dev == NULL) || (hi2c == NULL) ||
-        (addr7 < TMP102_ADDR_ADD0_GND) || (addr7 > TMP102_ADDR_ADD0_SCL))
+    if ((dev == NULL) || (hi2c == NULL) || (addr7 < TMP102_ADDR_ADD0_GND) || (addr7 > TMP102_ADDR_ADD0_SCL))
     {
         status = TMP102_ERR_PARAM;
     }
@@ -264,8 +258,7 @@ Tmp102_Status_t Tmp102_Init(Tmp102_Handle_t *dev, I2C_HandleTypeDef *hi2c,
         dev->initialized   = false;
 
         /* 1. Präsenz: Adresse senden, ACK abwarten */
-        hal_status = HAL_I2C_IsDeviceReady(hi2c, dev->addr8, TMP102_PROBE_TRIALS,
-                                           dev->timeout_ms);
+        hal_status = HAL_I2C_IsDeviceReady(hi2c, dev->addr8, TMP102_PROBE_TRIALS, dev->timeout_ms);
         if (hal_status == HAL_BUSY)         { status = TMP102_ERR_I2C_BUSY; }
         else if (hal_status == HAL_TIMEOUT) { status = TMP102_ERR_I2C_TIMEOUT; }
         else if (hal_status != HAL_OK)      { status = TMP102_ERR_I2C_NACK; }
@@ -417,8 +410,7 @@ Tmp102_Status_t Tmp102_StartOneShot(Tmp102_Handle_t *dev)
     return status;
 }
 
-Tmp102_Status_t Tmp102_PollOneShot(Tmp102_Handle_t *dev, int16_t *lsb16)
-{
+Tmp102_Status_t Tmp102_PollOneShot(Tmp102_Handle_t *dev, int16_t *lsb16) {
     Tmp102_Status_t status = tmp102_check_dev(dev);
     uint16_t word = 0U;
 

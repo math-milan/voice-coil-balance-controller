@@ -23,6 +23,10 @@ typedef enum
     // Controller errors
     ERROR_CONTROLLER_INIT,
 
+    // Communication errors
+    ERROR_UART_INIT,
+    ERROR_UART_COMMUNICATION,
+
     ERROR_UNKNOWN
 
 } error_code_t;

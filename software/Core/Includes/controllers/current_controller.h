@@ -8,7 +8,7 @@
 #ifndef CORE_INCLUDES_CURRENT_CONTROLLER_H_
 #define CORE_INCLUDES_CURRENT_CONTROLLER_H_
 
-#define OUTPUT_LIMIT 3600
+#define OUTPUT_LIMIT 2000
 
 #include <stdint.h>
 #include <stdbool.h>
@@ -45,10 +45,14 @@ void CURRENT_CONTROLLER_BIND_SENSOR(current_controller_t *inst, sensor_controlle
 
 void CURRENT_CONTROLLER_BIND_SUPERVISOR(current_controller_t *inst, supervisor_controller_t *supervisor);
 
+/* RUNTIME-CONFIGURATION: Gesperrten Regler erst nach Rueckkehr in sichere
+ * Sensorbereiche zur Laufzeit wieder freigeben. */
 bool CURRENT_CONTROLLER_RESET_SUPERVISOR(current_controller_t *inst);
 
+/* RUNTIME-CONFIGURATION: Reglerfreigabe zur Laufzeit setzen. */
 void CURRENT_CONTROLLER_ENABLE(current_controller_t *inst, bool enable);
 
+/* RUNTIME-CONFIGURATION: Strom-Sollwert zur Laufzeit setzen (mA). */
 void CURRENT_CONTROLLER_SET_CURRENT_INT_32(current_controller_t *inst, int32_t current);
 
 void CURRENT_CONTROLLER_PROCESS_SAMPLE(current_controller_t *inst, uint16_t raw_current);

@@ -81,8 +81,7 @@ void SENSOR_CONTROLLER_INIT(sensor_controller_t *inst, I2C_HandleTypeDef *hi2c)
     Encoder_Start();
     Encoder_Index_Init(menu_index_callback, &inst->menu);
 
-    GpioIrq_Init(GPIO_PIN_OVERVOLTAGE_PORT, GPIO_PIN_OVERVOLTAGE,
-                 GPIO_NOPULL, 0U, &inst->data.ov_irq_flag);
+    GpioIrq_Init(GPIO_PIN_OVERVOLTAGE_PORT, GPIO_PIN_OVERVOLTAGE, GPIO_NOPULL, 0U, &inst->data.ov_irq_flag);
 
     inst->data.angle_mdeg = 0;
     inst->data.angle_velocity_mdps = 0;
@@ -107,8 +106,7 @@ void SENSOR_CONTROLLER_INIT(sensor_controller_t *inst, I2C_HandleTypeDef *hi2c)
     inst->data.menu_encoder_valid = false;
 
     inst->last_motion_tick = HAL_GetTick();
-    inst->last_tmp102_tick =
-        inst->last_motion_tick - TMP102_UPDATE_INTERVAL_MS;
+    inst->last_tmp102_tick = inst->last_motion_tick - TMP102_UPDATE_INTERVAL_MS;
 
     if (Tmp102_Init(&inst->tmp102, hi2c, TMP102_I2C_ADDR7, &tmp102_config) != TMP102_OK)
     {

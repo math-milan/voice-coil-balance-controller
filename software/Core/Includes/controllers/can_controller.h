@@ -124,7 +124,7 @@ Can_Status_t CAN_CONTROLLER_INIT(can_controller_t *inst, current_controller_t *c
  * und sendet die faellige Telemetrie entsprechend telem_rate_ms/telem_mask. */
 void CAN_CONTROLLER_UPDATE(can_controller_t *inst, sensor_controller_t *sensor);
 
-/* Setzt Rate und Enable-Maske. */
+/* RUNTIME-CONFIGURATION: Setzt Telemetrie-Rate und Enable-Maske. */
 void CAN_CONTROLLER_SET_TELEMETRY(can_controller_t *inst, uint32_t rate_ms, uint32_t mask);
 
 /* Sendet die maskierten Telemetrie-Rahmen sofort. */
@@ -136,6 +136,8 @@ void CAN_CONTROLLER_SEND_TELEMETRY(can_controller_t *inst, uint32_t mask);
  * spiegelt CAN_CONTROLLER_UPDATE() den Sollwert des gebundenen
  * current_controller automatisch ein; diese Funktion dient den Positions-/
  * Geschwindigkeitsschleifen. */
+/* RUNTIME-CONFIGURATION: Aktualisiert die fuer Telemetrie angezeigten
+ * Regler-Ausgangs- und Fehlerwerte. */
 void CAN_CONTROLLER_SET_LOOP_STATE(can_controller_t *inst, can_loop_id_t loop,
                                    int32_t output, int32_t error);
 

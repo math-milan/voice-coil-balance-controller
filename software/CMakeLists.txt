@@ -59,6 +59,7 @@ target_include_directories(${PROJECT_NAME} PRIVATE
 target_compile_definitions(${PROJECT_NAME} PRIVATE
     USE_HAL_DRIVER
     STM32F103xB
+    HSE_VALUE=12000000U
 )
 
 if(MOTORCONTROLL2_RENODE_SIM_TEST)

@@ -26,16 +26,8 @@ bool MOTION_CONTROLLER_INIT(motion_controller_t *inst)
     inst->current_setpoint_mA = 0;
     inst->position_setpoint_configured = false;
 
-    return (pi_init(&inst->position_pi,
-                    POSITION_PI_KP_Q16,
-                    POSITION_PI_KI_Q16,
-                    -SPEED_SETPOINT_LIMIT_MDPS,
-                    SPEED_SETPOINT_LIMIT_MDPS) == PI_OK) &&
-           (pi_init(&inst->speed_pi,
-                    SPEED_PI_KP_Q16,
-                    SPEED_PI_KI_Q16,
-                    -CURRENT_SETPOINT_LIMIT_MA,
-                    CURRENT_SETPOINT_LIMIT_MA) == PI_OK);
+    return (pi_init(&inst->position_pi, POSITION_PI_KP_Q16, POSITION_PI_KI_Q16, -SPEED_SETPOINT_LIMIT_MDPS, SPEED_SETPOINT_LIMIT_MDPS) == PI_OK) &&
+           (pi_init(&inst->speed_pi, SPEED_PI_KP_Q16, SPEED_PI_KI_Q16, -CURRENT_SETPOINT_LIMIT_MA, CURRENT_SETPOINT_LIMIT_MA) == PI_OK);
 }
 
 void MOTION_CONTROLLER_SET_POSITION_SETPOINT(motion_controller_t *inst,
@@ -49,8 +41,7 @@ void MOTION_CONTROLLER_SET_POSITION_SETPOINT(motion_controller_t *inst,
     }
 }
 
-bool MOTION_CONTROLLER_UPDATE(motion_controller_t *inst,
-                              const sensor_data_t *sensors)
+bool MOTION_CONTROLLER_UPDATE(motion_controller_t *inst, const sensor_data_t *sensors)
 {
     if ((inst == NULL) || (sensors == NULL) || !sensors->encoder1_valid)
     {

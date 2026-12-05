@@ -9,14 +9,26 @@
 #include "controllers/sensor_controller.h"
 #include "controllers/supervisor_controller.h"
 
+enum motor_controller_state {
+    UNINITIATED,
+    STANDBY,
+    ERROR_CTR,
+    CONTROLLER_ON
+};
+
 typedef struct
 {
     sensor_controller_t sensor;
     supervisor_controller_t supervisor;
     current_controller_t current;
     motion_controller_t motion;
+
     bool initialized;
+
+    
+
     uint32_t last_motion_sample_tick;
+    int32_t current_ramp_setpoint_mA;
 } motor_controller_application_t;
 
 /*

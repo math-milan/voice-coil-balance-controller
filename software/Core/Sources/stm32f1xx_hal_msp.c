@@ -5,14 +5,13 @@
  *
  * Hier liegt die Low-Level-Initialisierung, die von der HAL aufgerufen wird:
  *   HAL_MspInit()             <- HAL_Init()
- *   HAL_TIM_PWM_MspInit()     <- HAL_TIM_PWM_Init()     (Takt + Pins fuer TIM1)
+ *   HAL_TIM_PWM_MspInit()     <- HAL_TIM_PWM_Init()     (Takt fuer TIM1)
  *   HAL_TIM_Encoder_MspInit() <- HAL_TIM_Encoder_Init() (Remap + Pins TIM2/TIM3)
  *   HAL_I2C_MspInit()         <- HAL_I2C_Init()         (Pins fuer I2C1)
  *   HAL_CAN_MspInit()         <- HAL_CAN_Init()         (Pins + NVIC fuer CAN1)
  *
- * Ohne diese Datei bleiben die GPIO-/Takt-Konfigurationen der HAL-weak-Defaults
- * leer: TIM1 bekommt keinen Takt und PA8/PA9/PB13/PB14 werden nicht als
- * Alternate Function geschaltet -> es gaebe keine PWM an den Pins.
+ * Ohne diese Datei bleibt TIM1 ohne Takt. Das PWM-Hardwaremodul konfiguriert
+ * PA8/PA9/PB13/PB14 selbst als Alternate-Function-Ausgaenge.
  ******************************************************************************
  */
 
@@ -26,40 +25,40 @@ void HAL_MspInit(void)
 {
     __HAL_RCC_AFIO_CLK_ENABLE();
     __HAL_RCC_PWR_CLK_ENABLE();
+    __HAL_RCC_GPIOA_CLK_ENABLE();
+    __HAL_RCC_GPIOB_CLK_ENABLE();
 
     /* Nur SWD (SWDIO/SWCLK) aktiv lassen, JTAG-Pins PA15/PB3/PB4 als GPIO frei. */
     __HAL_AFIO_REMAP_SWJ_NOJTAG();
+
+    /* Frueher Aus-/Bremszustand: High-Sides LOW, Low-Sides HIGH. */
+    GPIO_InitTypeDef GPIO_InitStruct = {0};
+    GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
+    GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_HIGH;
+    GPIO_InitStruct.Pull    = GPIO_NOPULL;
+
+    HAL_GPIO_WritePin(GPIO_PIN_PWM_HS1_PORT,
+                      GPIO_PIN_PWM_HS1 | GPIO_PIN_PWM_HS2,
+                      GPIO_PIN_RESET);
+    GPIO_InitStruct.Pin = GPIO_PIN_PWM_HS1 | GPIO_PIN_PWM_HS2;
+    HAL_GPIO_Init(GPIO_PIN_PWM_HS1_PORT, &GPIO_InitStruct);
+
+    HAL_GPIO_WritePin(GPIO_PIN_PWM_LS1_PORT,
+                      GPIO_PIN_PWM_LS1 | GPIO_PIN_PWM_LS2,
+                      GPIO_PIN_SET);
+    GPIO_InitStruct.Pin = GPIO_PIN_PWM_LS1 | GPIO_PIN_PWM_LS2;
+    HAL_GPIO_Init(GPIO_PIN_PWM_LS1_PORT, &GPIO_InitStruct);
 }
 
 /**
- * @brief  MSP-Initialisierung fuer die PWM-Kanaele.
- *         Konfiguriert Takt und Pins fuer die beiden Halbbruecken:
- *           PA8  -> TIM1_CH1  (High-Side 1)
- *           PA9  -> TIM1_CH2  (High-Side 2)
- *           PB13 -> TIM1_CH1N (Low-Side 1)
- *           PB14 -> TIM1_CH2N (Low-Side 2)
+ * @brief  MSP-Initialisierung fuer TIM1.
+ *         Die PWM-Pins werden vom PWM-Hardwaremodul konfiguriert.
  */
 void HAL_TIM_PWM_MspInit(TIM_HandleTypeDef *htim)
 {
     if (htim->Instance == TIM1)
     {
-        GPIO_InitTypeDef GPIO_InitStruct = {0};
-
         __HAL_RCC_TIM1_CLK_ENABLE();
-        __HAL_RCC_GPIOA_CLK_ENABLE();
-        __HAL_RCC_GPIOB_CLK_ENABLE();
-
-        /* High-Side: PA8 (CH1), PA9 (CH2) */
-        GPIO_InitStruct.Pin   = GPIO_PIN_PWM_HS1 | GPIO_PIN_PWM_HS2;
-        GPIO_InitStruct.Mode  = GPIO_MODE_AF_PP;
-        GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_HIGH;
-        HAL_GPIO_Init(GPIO_PIN_PWM_HS1_PORT, &GPIO_InitStruct);
-
-        /* Low-Side (komplementaer): PB13 (CH1N), PB14 (CH2N) */
-        GPIO_InitStruct.Pin   = GPIO_PIN_PWM_LS1 | GPIO_PIN_PWM_LS2;
-        GPIO_InitStruct.Mode  = GPIO_MODE_AF_PP;
-        GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_HIGH;
-        HAL_GPIO_Init(GPIO_PIN_PWM_LS1_PORT, &GPIO_InitStruct);
     }
 }
 
@@ -71,9 +70,6 @@ void HAL_TIM_PWM_MspDeInit(TIM_HandleTypeDef *htim)
     if (htim->Instance == TIM1)
     {
         __HAL_RCC_TIM1_CLK_DISABLE();
-
-        HAL_GPIO_DeInit(GPIO_PIN_PWM_HS1_PORT, GPIO_PIN_PWM_HS1 | GPIO_PIN_PWM_HS2);
-        HAL_GPIO_DeInit(GPIO_PIN_PWM_LS1_PORT, GPIO_PIN_PWM_LS1 | GPIO_PIN_PWM_LS2);
     }
 }
 
@@ -148,7 +144,8 @@ void HAL_TIM_Encoder_MspDeInit(TIM_HandleTypeDef *htim)
 
 /**
  * @brief  MSP-Initialisierung fuer I2C1 (TMP102).
- *         PB6 -> I2C1_SCL, PB7 -> I2C1_SDA, Open-Drain mit externen Pull-ups.
+ *         PB8 -> I2C1_SCL, PB9 -> I2C1_SDA (AFIO-Remap), Open-Drain
+ *         mit externen Pull-ups.
  *         Der Treiber arbeitet blockierend (HAL_I2C_Mem_Read/Write), daher
  *         werden keine I2C-Interrupts in der NVIC freigeschaltet.
  */
@@ -159,6 +156,7 @@ void HAL_I2C_MspInit(I2C_HandleTypeDef *hi2c)
         GPIO_InitTypeDef GPIO_InitStruct = {0};
 
         __HAL_RCC_GPIOB_CLK_ENABLE();
+        __HAL_AFIO_REMAP_I2C1_ENABLE();
 
         GPIO_InitStruct.Pin   = GPIO_PIN_I2C1_SCL | GPIO_PIN_I2C1_SDA;
         GPIO_InitStruct.Mode  = GPIO_MODE_AF_OD;
@@ -179,6 +177,43 @@ void HAL_I2C_MspDeInit(I2C_HandleTypeDef *hi2c)
         __HAL_RCC_I2C1_CLK_DISABLE();
 
         HAL_GPIO_DeInit(GPIO_PIN_I2C1_SCL_PORT, GPIO_PIN_I2C1_SCL | GPIO_PIN_I2C1_SDA);
+    }
+}
+
+/**
+ * @brief  MSP-Initialisierung fuer USART3-Telemetrie auf PB10/PB11.
+ */
+void HAL_UART_MspInit(UART_HandleTypeDef *huart)
+{
+    if (huart->Instance == USART3)
+    {
+        GPIO_InitTypeDef GPIO_InitStruct = {0};
+
+        __HAL_RCC_GPIOB_CLK_ENABLE();
+        __HAL_RCC_USART3_CLK_ENABLE();
+
+        GPIO_InitStruct.Pin = GPIO_PIN_USART3_TX;
+        GPIO_InitStruct.Mode = GPIO_MODE_AF_PP;
+        GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_HIGH;
+        HAL_GPIO_Init(GPIO_PIN_USART3_TX_PORT, &GPIO_InitStruct);
+
+        GPIO_InitStruct.Pin = GPIO_PIN_USART3_RX;
+        GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
+        GPIO_InitStruct.Pull = GPIO_NOPULL;
+        HAL_GPIO_Init(GPIO_PIN_USART3_RX_PORT, &GPIO_InitStruct);
+    }
+}
+
+/**
+ * @brief  MSP-Deinitialisierung fuer USART3.
+ */
+void HAL_UART_MspDeInit(UART_HandleTypeDef *huart)
+{
+    if (huart->Instance == USART3)
+    {
+        __HAL_RCC_USART3_CLK_DISABLE();
+        HAL_GPIO_DeInit(GPIO_PIN_USART3_TX_PORT, GPIO_PIN_USART3_TX);
+        HAL_GPIO_DeInit(GPIO_PIN_USART3_RX_PORT, GPIO_PIN_USART3_RX);
     }
 }
 

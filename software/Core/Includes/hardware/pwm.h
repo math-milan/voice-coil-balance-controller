@@ -13,9 +13,13 @@
 // Initialisierungsfunktionen
 void MX_TIM1_Init(void);
 void Motor_PWM_Start(void);
+void Motor_PWM_Stop(void);
 
 // Steuerungsfunktionen
+/* RUNTIME-CONFIGURATION: Duty-Cycle der Halbbruecke 1 setzen. */
 void Set_HalfBridge1_Duty(uint32_t duty);
+
+/* RUNTIME-CONFIGURATION: Duty-Cycle der Halbbruecke 2 setzen. */
 void Set_HalfBridge2_Duty(uint32_t duty);
 
 #endif /* INCLUDES_PWM_H_ */

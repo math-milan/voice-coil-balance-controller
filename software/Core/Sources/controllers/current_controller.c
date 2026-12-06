@@ -21,8 +21,10 @@
  * Reale Werte muessen am Antrieb eingestellt werden.
  * Ein Wert von 0 bedeutet: Regler liefert immer den Ausgang 0.
  */
-#define PI_KP 39322  /* Q16: Kp = 0.6 */
-#define PI_KI 2048   /* Q16: Ki*Ts = 0.03125 */
+// #define PI_KP 39322  /* Q16: Kp = 0.6 */
+// #define PI_KI 2048   /* Q16: Ki*Ts = 0.03125 */
+#define PI_KP 238745   /* Kp = 3.643 Duty/mA */
+#define PI_KI 9999   /* Ki*Ts */
 
 #define FILTER_ORDER 1
 #define CURRENT_ZERO_CALIBRATION_SAMPLES 256U
@@ -50,10 +52,24 @@
 static const int32_t current_filter_b[FILTER_ORDER + 1] = {IIR_ONE * 0.5, IIR_ONE * 0.5};
 static const int32_t current_filter_a[FILTER_ORDER + 1] = {IIR_ONE, 0};
 
-static void current_update_cb(uint16_t current, void *context){
-	current_controller_t *inst = (current_controller_t *)context;
+static current_controller_t *update_instance;
 
-	int32_t filtered = iir_update(&inst->current_filter, current);
+static uint32_t current_controller_lock(void)
+{
+	const uint32_t primask = __get_PRIMASK();
+	__disable_irq();
+	return primask;
+}
+
+static void current_controller_unlock(uint32_t primask)
+{
+	__set_PRIMASK(primask);
+}
+
+static void current_update_cb(uint16_t current, void *context)
+{
+	current_controller_t *inst = (current_controller_t *)context;
+	const int32_t filtered = iir_update(&inst->current_filter, current);
 
 	if (inst->zero_calibration_active)
 	{
@@ -71,12 +87,51 @@ static void current_update_cb(uint16_t current, void *context){
 		}
 	}
 
-	int32_t measured = CALIBRATION_RAW_TO_PHYSICAL(&inst->cal, filtered);
-	const int32_t setpoint = inst->current_setpoint;
+	inst->measured_current_mA = CALIBRATION_RAW_TO_PHYSICAL(&inst->cal, filtered);
+	inst->raw_current_mA = CALIBRATION_RAW_TO_PHYSICAL(&inst->cal, current);
+	inst->measurement_sequence++;
+}
 
-	/* Messwert und Regler-Innengroessen fuer die Telemetrie mitschreiben. */
-	inst->last_error  = inst->current_setpoint - measured;
+void CURRENT_CONTROLLER_UPDATE(current_controller_t *inst)
+{
+	int32_t measured;
+	int32_t raw;
+	int32_t setpoint;
+	int32_t open_loop_duty;
+	uint32_t sequence;
+	uint32_t primask;
+	bool enabled;
+	bool open_loop;
+	current_controller_sample_hook_t sample_hook;
+	void *sample_hook_context;
+	int32_t output = 0;
 
+	if (inst == NULL)
+	{
+		return;
+	}
+
+	primask = current_controller_lock();
+	sequence = inst->measurement_sequence;
+	if (sequence == inst->processed_measurement_sequence)
+	{
+		current_controller_unlock(primask);
+		return;
+	}
+	inst->missed_measurement_samples +=
+		sequence - inst->processed_measurement_sequence - 1U;
+	inst->processed_measurement_sequence = sequence;
+	measured = inst->measured_current_mA;
+	raw = inst->raw_current_mA;
+	setpoint = inst->current_setpoint;
+	enabled = inst->enable;
+	open_loop = inst->open_loop;
+	open_loop_duty = inst->open_loop_duty;
+	sample_hook = inst->sample_hook;
+	sample_hook_context = inst->sample_hook_context;
+	current_controller_unlock(primask);
+
+	inst->last_error = setpoint - measured;
 	if (inst->sensor != NULL)
 	{
 		SENSOR_CONTROLLER_SET_CURRENT(inst->sensor, measured);
@@ -95,16 +150,18 @@ static void current_update_cb(uint16_t current, void *context){
 
 		if (SUPERVISOR_CONTROLLER_UPDATE_CURRENT(inst->supervisor, data_ptr))
 		{
+			primask = current_controller_lock();
 			inst->enable = false;
+			SUPERVISOR_CONTROLLER_SET_DRIVE_ACTIVE(inst->supervisor, false);
+			current_controller_unlock(primask);
 			pi_reset(&inst->pi, 0);
+			enabled = false;
 		}
 	}
 
-	int32_t output = 0;
-
-	if (inst->enable && inst->open_loop)
+	if (enabled && open_loop)
 	{
-		output = inst->open_loop_duty;
+		output = open_loop_duty;
 		if (output > OUTPUT_LIMIT)
 		{
 			output = OUTPUT_LIMIT;
@@ -114,47 +171,46 @@ static void current_update_cb(uint16_t current, void *context){
 			output = -OUTPUT_LIMIT;
 		}
 	}
-	else if (inst->enable)
+	else if (enabled)
 	{
 		output = pi_update(&inst->pi, setpoint, measured);
 	}
 	inst->last_output = output;
 
-    // 4. H-Brücke ansteuern
-    if (inst->enable && output > 0)
-    {
-        Set_HalfBridge1_Duty(0);
-        Set_HalfBridge2_Duty(output);
-    }
-    else if (inst->enable && output < 0)
-    {
-        Set_HalfBridge1_Duty(-output);
-        Set_HalfBridge2_Duty(0);
-    }
-    else
-    {
-        Set_HalfBridge1_Duty(0);
-        Set_HalfBridge2_Duty(0);
-    }
+	if (enabled && output > 0)
+	{
+		Set_HalfBridge1_Duty(0U);
+		Set_HalfBridge2_Duty((uint32_t)output);
+	}
+	else if (enabled && output < 0)
+	{
+		Set_HalfBridge1_Duty((uint32_t)(-output));
+		Set_HalfBridge2_Duty(0U);
+	}
+	else
+	{
+		Set_HalfBridge1_Duty(0U);
+		Set_HalfBridge2_Duty(0U);
+	}
 
-	if (inst->sample_hook != NULL)
+	if (sample_hook != NULL)
 	{
 		const current_controller_sample_t sample = {
 			.setpoint_mA = setpoint,
 			.measured_mA = measured,
-			.raw_mA      = CALIBRATION_RAW_TO_PHYSICAL(&inst->cal, current),
+			.raw_mA      = raw,
 			.output      = output,
-			.enabled     = inst->enable,
+			.enabled     = enabled,
 		};
-		inst->sample_hook(inst->sample_hook_context, &sample);
+		sample_hook(sample_hook_context, &sample);
 	}
 }
 
-void CURRENT_CONTROLLER_PROCESS_SAMPLE(current_controller_t *inst, uint16_t raw_current)
+void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
 {
-	if (inst != NULL)
+	if ((htim->Instance == TIM4) && (update_instance != NULL))
 	{
-		current_update_cb(raw_current, inst);
+		CURRENT_CONTROLLER_UPDATE(update_instance);
 	}
 }
 
@@ -170,6 +226,11 @@ void CURRENT_CONTROLLER_INIT(current_controller_t *inst){
 	inst->sensor      = NULL;
 	inst->supervisor  = NULL;
 	inst->current_setpoint = 0;
+	inst->measured_current_mA = 0;
+	inst->raw_current_mA = 0;
+	inst->measurement_sequence = 0U;
+	inst->processed_measurement_sequence = 0U;
+	inst->missed_measurement_samples = 0U;
 	inst->last_output = 0;
 	inst->last_error  = 0;
 	inst->open_loop   = false;
@@ -181,6 +242,7 @@ void CURRENT_CONTROLLER_INIT(current_controller_t *inst){
 	inst->zero_calibration_sum = 0;
 	inst->zero_calibration_complete = false;
 
+	update_instance = inst;
 	ADC_RegisterCurrentCallback(current_update_cb, inst);
 
 }
@@ -222,12 +284,16 @@ bool CURRENT_CONTROLLER_RESET_SUPERVISOR(current_controller_t *inst)
 
 void CURRENT_CONTROLLER_ENABLE(current_controller_t *inst, bool enable)
 {
+	uint32_t primask;
+	bool next_enable;
+
 	if (inst == NULL)
 	{
 		return;
 	}
 
-	const bool next_enable = enable &&
+	primask = current_controller_lock();
+	next_enable = enable &&
 		inst->zero_calibration_complete &&
 		((inst->supervisor == NULL) ||
 		 !SUPERVISOR_CONTROLLER_IS_TRIPPED(inst->supervisor));
@@ -237,6 +303,8 @@ void CURRENT_CONTROLLER_ENABLE(current_controller_t *inst, bool enable)
 		pi_reset(&inst->pi, 0);
 	}
 	inst->enable = next_enable;
+	SUPERVISOR_CONTROLLER_SET_DRIVE_ACTIVE(inst->supervisor, next_enable);
+	current_controller_unlock(primask);
 }
 
 void CURRENT_CONTROLLER_CALIBRATE_ZERO(current_controller_t *inst)
@@ -246,15 +314,18 @@ void CURRENT_CONTROLLER_CALIBRATE_ZERO(current_controller_t *inst)
 		return;
 	}
 
-	CURRENT_CONTROLLER_ENABLE(inst, false);
+	const uint32_t primask = current_controller_lock();
+	inst->enable = false;
+	SUPERVISOR_CONTROLLER_SET_DRIVE_ACTIVE(inst->supervisor, false);
+	pi_reset(&inst->pi, 0);
 	Set_HalfBridge1_Duty(0U);
 	Set_HalfBridge2_Duty(0U);
-
 	inst->zero_calibration_active = false;
 	inst->zero_calibration_count = 0U;
 	inst->zero_calibration_sum = 0;
 	inst->zero_calibration_complete = false;
 	inst->zero_calibration_active = true;
+	current_controller_unlock(primask);
 }
 
 bool CURRENT_CONTROLLER_IS_ZERO_CALIBRATION_COMPLETE(const current_controller_t *inst)
@@ -266,7 +337,9 @@ void CURRENT_CONTROLLER_SET_CURRENT_INT_32(current_controller_t *inst, int32_t c
 {
 	if (inst != NULL)
 	{
+		const uint32_t primask = current_controller_lock();
 		inst->current_setpoint = current;
+		current_controller_unlock(primask);
 	}
 }
 
@@ -277,12 +350,14 @@ void CURRENT_CONTROLLER_SET_OPEN_LOOP(current_controller_t *inst, bool enable, i
 		return;
 	}
 
+	const uint32_t primask = current_controller_lock();
 	inst->open_loop_duty = duty;
 	if (inst->open_loop && !enable)
 	{
 		pi_reset(&inst->pi, 0);
 	}
 	inst->open_loop = enable;
+	current_controller_unlock(primask);
 }
 
 void CURRENT_CONTROLLER_SET_SAMPLE_HOOK(current_controller_t *inst,
@@ -294,10 +369,9 @@ void CURRENT_CONTROLLER_SET_SAMPLE_HOOK(current_controller_t *inst,
 		return;
 	}
 
-	uint32_t primask = __get_PRIMASK();
-	__disable_irq();
+	uint32_t primask = current_controller_lock();
 	inst->sample_hook = NULL;
 	inst->sample_hook_context = context;
 	inst->sample_hook = hook;
-	__set_PRIMASK(primask);
+	current_controller_unlock(primask);
 }

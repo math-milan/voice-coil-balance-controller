@@ -11,22 +11,44 @@ static int32_t outward_velocity_mdps(int32_t angle_mdeg, int32_t velocity_mdps)
                                                        : velocity_mdps;
 }
 
-/*
- * Grenzbereich + Strom + keine Rueckbewegung. Liefert true, solange die Wippe
- * an der Grenze "haengt"; eine aktive Rueckregelung nach innen liefert false.
- */
-static bool limit_stall_condition(const sensor_data_t *data)
+static void limit_stall_restart(supervisor_controller_t *inst,
+                                int32_t angle_mdeg,
+                                uint32_t now)
 {
-    int32_t current;
+    inst->limit_stall_active = true;
+    inst->limit_stall_start_tick = now;
+    inst->limit_stall_start_angle_mdeg = angle_mdeg;
+    inst->limit_stall_current_sum_mA = 0U;
+    inst->limit_stall_samples = 0U;
+}
 
-    if ((data == NULL) || !data->angle_valid || !data->current_valid)
+/*
+ * Haengen am Anschlag: ausserhalb [MIN, MAX], Antrieb aktiv und ueber ein
+ * Zeitfenster kein ausreichender Netto-Fortschritt nach innen.
+ * Liefert true, wenn ein Fenster ohne Fortschritt abgelaufen ist.
+ */
+static bool limit_stall_update(supervisor_controller_t *inst,
+                               const sensor_data_t *data)
+{
+    const uint32_t now = HAL_GetTick();
+    int32_t angle;
+    int32_t current;
+    int32_t progress;
+    uint32_t mean_current;
+
+    if ((data == NULL) || !inst->drive_active ||
+        !data->angle_valid || !data->current_valid ||
+        ((data->angle_mdeg >= SUPERVISOR_MIN_ANGLE_MDEG) &&
+         (data->angle_mdeg <= SUPERVISOR_MAX_ANGLE_MDEG)))
     {
+        inst->limit_stall_active = false;
         return false;
     }
 
-    if ((data->angle_mdeg > (SUPERVISOR_MIN_ANGLE_MDEG + SUPERVISOR_LIMIT_ZONE_MDEG)) &&
-        (data->angle_mdeg < (SUPERVISOR_MAX_ANGLE_MDEG - SUPERVISOR_LIMIT_ZONE_MDEG)))
+    angle = data->angle_mdeg;
+    if (!inst->limit_stall_active)
     {
+        limit_stall_restart(inst, angle, now);
         return false;
     }
 
@@ -35,19 +57,29 @@ static bool limit_stall_condition(const sensor_data_t *data)
     {
         current = -current;
     }
-    if (current < SUPERVISOR_LIMIT_CURRENT_MA)
+    inst->limit_stall_current_sum_mA += (uint32_t)current;
+    inst->limit_stall_samples++;
+
+    if ((now - inst->limit_stall_start_tick) < SUPERVISOR_LIMIT_STALL_TIME_MS)
     {
         return false;
     }
 
-    /* Wippe bewegt sich zurueck Richtung Mitte -> aktive Rueckregelung. */
-    if (-outward_velocity_mdps(data->angle_mdeg, data->angle_velocity_mdps) >=
-        SUPERVISOR_LIMIT_RETURN_VELOCITY_MDPS)
+    /* Fortschritt nach innen (>0 = Richtung erlaubter Bereich). */
+    progress = (angle < SUPERVISOR_MIN_ANGLE_MDEG)
+                   ? (angle - inst->limit_stall_start_angle_mdeg)
+                   : (inst->limit_stall_start_angle_mdeg - angle);
+    mean_current = inst->limit_stall_current_sum_mA / inst->limit_stall_samples;
+
+    if ((mean_current >= (uint32_t)SUPERVISOR_LIMIT_CURRENT_MA) &&
+        (progress < SUPERVISOR_LIMIT_MIN_PROGRESS_MDEG))
     {
-        return false;
+        return true;
     }
 
-    return true;
+    /* Fortschritt vorhanden oder Antrieb passiv: neues Fenster beginnen. */
+    limit_stall_restart(inst, angle, now);
+    return false;
 }
 
 static uint32_t evaluate_regular_events(const sensor_data_t *data)
@@ -213,6 +245,18 @@ void SUPERVISOR_CONTROLLER_INIT(supervisor_controller_t *inst)
     inst->motion_confirm_samples = 0U;
     inst->limit_stall_active = false;
     inst->limit_stall_start_tick = 0U;
+    inst->limit_stall_start_angle_mdeg = 0;
+    inst->limit_stall_current_sum_mA = 0U;
+    inst->limit_stall_samples = 0U;
+    inst->drive_active = false;
+}
+
+void SUPERVISOR_CONTROLLER_SET_DRIVE_ACTIVE(supervisor_controller_t *inst, bool active)
+{
+    if (inst != NULL)
+    {
+        inst->drive_active = active;
+    }
 }
 
 bool SUPERVISOR_CONTROLLER_UPDATE(supervisor_controller_t *inst,
@@ -224,6 +268,15 @@ bool SUPERVISOR_CONTROLLER_UPDATE(supervisor_controller_t *inst,
     }
 
     uint32_t events = evaluate_regular_events(data);
+
+    /* Bewegung nach aussen nur bei aktivem Antrieb bewerten (wie beim
+     * Haengen am Anschlag): Faellt die Wippe nach dem Abschalten zurueck auf
+     * den Anschlag unter MIN, gibt es nichts mehr abzuschalten. */
+    if (!inst->drive_active)
+    {
+        events &= ~SUPERVISOR_EVENT_ANGLE_VELOCITY_TOO_HIGH;
+    }
+
     const uint32_t motion_events =
         events & SUPERVISOR_EVENT_ANGLE_VELOCITY_TOO_HIGH;
 
@@ -244,23 +297,9 @@ bool SUPERVISOR_CONTROLLER_UPDATE(supervisor_controller_t *inst,
         events &= ~SUPERVISOR_EVENT_ANGLE_VELOCITY_TOO_HIGH;
     }
 
-    if (limit_stall_condition(data))
+    if (limit_stall_update(inst, data))
     {
-        const uint32_t now = HAL_GetTick();
-
-        if (!inst->limit_stall_active)
-        {
-            inst->limit_stall_active = true;
-            inst->limit_stall_start_tick = now;
-        }
-        else if ((now - inst->limit_stall_start_tick) >= SUPERVISOR_LIMIT_STALL_TIME_MS)
-        {
-            events |= SUPERVISOR_EVENT_LIMIT_STALL;
-        }
-    }
-    else
-    {
-        inst->limit_stall_active = false;
+        events |= SUPERVISOR_EVENT_LIMIT_STALL;
     }
 
     publish_events(inst, false, events);
@@ -330,6 +369,9 @@ bool SUPERVISOR_CONTROLLER_RESET(supervisor_controller_t *inst,
     inst->motion_confirm_samples = 0U;
     inst->limit_stall_active = false;
     inst->limit_stall_start_tick = 0U;
+    inst->limit_stall_start_angle_mdeg = 0;
+    inst->limit_stall_current_sum_mA = 0U;
+    inst->limit_stall_samples = 0U;
     __set_PRIMASK(primask);
     return true;
 }

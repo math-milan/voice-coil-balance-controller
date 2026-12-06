@@ -1,7 +1,7 @@
 /*
  * sensor_controller.c
  *
- * Buendelt die Einzelsensoren (Winkelgeber, PT1000, VBUS, TMP102, Motor-Encoder
+ * Buendelt die Einzelsensoren (Winkelgeber, PT1000, VBUS, Motor-Encoder
  * und Menue-Geber) hinter einer gemeinsamen Schnittstelle.
  * SENSOR_CONTROLLER_UPDATE() uebernimmt fertige ADC-DMA-Werte und aktualisiert
  * die Sensoren sowie das gemeinsame sensor_data_t im Vordergrund.
@@ -32,25 +32,6 @@
 #define ANGLE_SENSOR_GEAR_RATIO_NUMERATOR    16
 #define ANGLE_SENSOR_GEAR_RATIO_DENOMINATOR  5
 
-/*
- * ---------------------------------------------------------------------
- * I2C-Adresse des TMP102  --  HIER ANPASSEN
- * ---------------------------------------------------------------------
- * Abhaengig von der Beschaltung des ADD0-Pins (siehe hardware/tmp102.h).
- */
-#define TMP102_I2C_ADDR7    TMP102_ADDR_ADD0_GND
-
-/*
- * ---------------------------------------------------------------------
- * TMP102-Aktualisierungsintervall  --  HIER ANPASSEN
- * ---------------------------------------------------------------------
- * Der TMP102 wird ueber den (blockierenden) I2C-Bus gelesen und konvertiert
- * per Default mit 4 Hz. Er wird daher hoechstens alle
- * TMP102_UPDATE_INTERVAL_MS gelesen, damit ein schnell aufgerufener
- * SENSOR_CONTROLLER_UPDATE() nicht durch I2C-Transfers blockiert wird.
- * Muss zur Konvertierungsrate (Tmp102_Config_t::conv_rate) passen.
- */
-#define TMP102_UPDATE_INTERVAL_MS   250U
 #define MOTION_SENSOR_UPDATE_INTERVAL_MS 10U
 
 /*
@@ -81,9 +62,12 @@ static void menu_index_callback(void *context)
     MENU_ENCODER_INDEX((menu_encoder_t *)context);
 }
 
-void SENSOR_CONTROLLER_INIT(sensor_controller_t *inst, I2C_HandleTypeDef *hi2c)
+bool SENSOR_CONTROLLER_INIT(sensor_controller_t *inst, I2C_HandleTypeDef *hi2c)
 {
-    const Tmp102_Config_t tmp102_config = TMP102_CONFIG_DEFAULT;
+    if ((inst == NULL) || (hi2c == NULL))
+    {
+        return false;
+    }
 
     /* Winkelgeber + Motor-Encoder in einem Modul. */
     MOTOR_SENSORS_INIT(&inst->motor, ANGLE_SENSOR_TYPE, ENCODER1_COUNTS_PER_REV);
@@ -123,21 +107,31 @@ void SENSOR_CONTROLLER_INIT(sensor_controller_t *inst, I2C_HandleTypeDef *hi2c)
     inst->data.menu_direction = 0;
     inst->data.menu_index_count = 0U;
     inst->data.menu_encoder_valid = false;
+    inst->data.adc_sample_sequence = adc_regular_sequence;
+    inst->data.adc_sample_timestamp = adc_regular_timestamp;
+    inst->data.adc_samples_missed = 0U;
+    inst->data.motion_sample_sequence = 0U;
 
     inst->last_motion_tick = HAL_GetTick();
-    inst->last_tmp102_tick = inst->last_motion_tick - TMP102_UPDATE_INTERVAL_MS;
+    inst->last_adc_sequence = adc_regular_sequence;
 
-    if (Tmp102_Init(&inst->tmp102, hi2c, TMP102_I2C_ADDR7, &tmp102_config) != TMP102_OK)
-    {
-        Error_Handler(ERROR_TMP102_INIT);
-    }
+    /* TMP102: nur Handle anlegen, Konfiguration laeuft asynchron in UPDATE_SLOW. */
+    return TMP_CONTROLLER_INIT(&inst->tmp, hi2c);
 }
 
 void SENSOR_CONTROLLER_UPDATE(sensor_controller_t *inst)
 {
     uint16_t samples[ADC_REG_COUNT];
+    uint32_t sequence;
 
-    if ((inst == NULL) || (adc_regular_ready == 0U))
+    if (inst == NULL)
+    {
+        return;
+    }
+
+    inst->data.adc_sample_timestamp = adc_regular_timestamp;
+    sequence = adc_regular_sequence;
+    if (sequence == inst->last_adc_sequence)
     {
         return;
     }
@@ -146,6 +140,9 @@ void SENSOR_CONTROLLER_UPDATE(sensor_controller_t *inst)
     samples[ADC_REG_PT1000] = adc_regular[ADC_REG_PT1000];
     samples[ADC_REG_ANALOG_A] = adc_regular[ADC_REG_ANALOG_A];
     samples[ADC_REG_ANALOG_B] = adc_regular[ADC_REG_ANALOG_B];
+    inst->data.adc_samples_missed += sequence - inst->last_adc_sequence - 1U;
+    inst->last_adc_sequence = sequence;
+    inst->data.adc_sample_sequence = sequence;
     adc_regular_ready = 0U;
 
     SENSOR_CONTROLLER_UPDATE_RAW(inst, samples[ADC_REG_ANALOG_A], samples[ADC_REG_ANALOG_B], samples[ADC_REG_PT1000], samples[ADC_REG_BUS_VOLTAGE]);
@@ -160,7 +157,6 @@ void SENSOR_CONTROLLER_UPDATE_RAW(sensor_controller_t *inst, uint16_t adc_angle_
 
     uint32_t now = HAL_GetTick();
     uint32_t dt_ms;
-    int16_t tmp102_lsb = 0;
 
     /* Encoder and motion-control samples share a 10 ms time base. */
     dt_ms = now - inst->last_motion_tick;
@@ -181,6 +177,7 @@ void SENSOR_CONTROLLER_UPDATE_RAW(sensor_controller_t *inst, uint16_t adc_angle_
         inst->data.encoder1_position_mdeg = MOTOR_SENSORS_GET_POSITION(&inst->motor);
         inst->data.encoder1_rpm           = MOTOR_SENSORS_GET_RPM(&inst->motor);
         inst->data.encoder1_valid         = inst->motor.encoder.valid;
+        inst->data.motion_sample_sequence++;
     }
 
     /* Menue-Geber (TIM3): Schritte und Richtung. Der Z-Index laeuft ueber EXTI. */
@@ -200,22 +197,6 @@ void SENSOR_CONTROLLER_UPDATE_RAW(sensor_controller_t *inst, uint16_t adc_angle_
     inst->data.vbus_mV = VBUS_SENSOR_GET_VOLTAGE(&inst->vbus);
     inst->data.vbus_valid = true;
 
-    /* Digitaler Sensor: nur im Intervall lesen, da der I2C-Zugriff blockiert. */
-    if ((now - inst->last_tmp102_tick) >= TMP102_UPDATE_INTERVAL_MS)
-    {
-        inst->last_tmp102_tick = now;
-
-        if (Tmp102_ReadTemperatureRaw(&inst->tmp102, &tmp102_lsb) == TMP102_OK)
-        {
-            inst->data.mosfet_temperature_mC = Tmp102_LsbToMilliCelsius(tmp102_lsb);
-            inst->data.mosfet_temperature_valid = true;
-        }
-        else
-        {
-            /* Alter Wert bleibt erhalten, wird aber als ungueltig markiert. */
-            inst->data.mosfet_temperature_valid = false;
-        }
-    }
 }
 
 sensor_data_t SENSOR_CONTROLLER_GET_DATA(sensor_controller_t *inst)
@@ -232,6 +213,18 @@ void SENSOR_CONTROLLER_SET_CURRENT(sensor_controller_t *inst, int32_t current_mA
 
     inst->data.current_mA = current_mA;
     inst->data.current_valid = true;
+}
+
+void SENSOR_CONTROLLER_UPDATE_SLOW(sensor_controller_t *inst)
+{
+    if (inst == NULL)
+    {
+        return;
+    }
+
+    TMP_CONTROLLER_UPDATE(&inst->tmp);
+    inst->data.mosfet_temperature_mC = TMP_CONTROLLER_GET_TEMPERATURE_MC(&inst->tmp);
+    inst->data.mosfet_temperature_valid = TMP_CONTROLLER_IS_VALID(&inst->tmp);
 }
 
 int32_t SENSOR_CONTROLLER_ANGLE_RAW_X8_TO_MDEG(const sensor_controller_t *inst, int32_t raw_x8)

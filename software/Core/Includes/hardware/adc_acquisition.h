@@ -45,6 +45,10 @@ extern volatile uint16_t adc_injected;
 /* Number of injected conversions since reset (sanity check of the trigger rate). */
 extern volatile uint32_t adc_injected_count;
 
+/* Advances once per completed 10-kHz regular ADC scan. */
+extern volatile uint32_t adc_regular_sequence;
+extern volatile uint32_t adc_regular_timestamp;
+
 /* Set to 1 by the ISR callbacks; clear them in the consumer. */
 extern volatile uint8_t adc_regular_ready;
 

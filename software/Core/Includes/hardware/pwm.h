@@ -10,6 +10,8 @@
 
 #include "stm32f1xx_hal.h"
 
+extern TIM_HandleTypeDef htim4;
+
 /* TIM1-Periode (Center-Aligned, 10 kHz): Duty-Werte beziehen sich auf PWM_ARR. */
 #define PWM_ARR               3600u
 

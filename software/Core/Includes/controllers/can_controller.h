@@ -8,7 +8,8 @@
 /**
  * @file    can_controller.h
  * @brief   Anwendungsschicht ueber dem bxCAN zum Senden von Telemetrie.
- * @details Nutzt die Hardware-Abstraktion hardware/can.h (500 kbit/s, 11-Bit-IDs)
+ * @details Nutzt die gemeinsame Transport-API (500 kbit/s CAN ueber den
+ *          Hardware-Adapter); der Controller kennt kein bxCAN-API.
  *          und verpackt die Projektdaten in das im Projekt vereinbarte Protokoll.
  *
  *          Senderichtung (MCU -> PC), zyklisch entsprechend Rate/Enable-Maske:
@@ -35,7 +36,7 @@
 
 #include <stdint.h>
 
-#include "hardware/can.h"
+#include "transport/transport_protocol.h"
 #include "controllers/current_controller.h"
 #include "controllers/sensor_controller.h"
 
@@ -45,8 +46,8 @@
 #define CAN_ID_TELEM_ANGLE      0x180u
 #define CAN_ID_TELEM_MEASURED   0x181u
 #define CAN_ID_TELEM_LOOP       0x182u   /* Stromschleife intern */
-#define CAN_ID_TELEM_STATUS     0x183u
-#define CAN_ID_TELEM_LOOP_POS   0x184u   /* Positionsschleife intern */
+    #define CAN_ID_TELEM_STATUS     0x183u
+    #define CAN_ID_TELEM_LOOP_POS   0x184u   /* Positionsschleife intern */
 #define CAN_ID_TELEM_LOOP_SPEED 0x185u   /* Geschwindigkeitsschleife intern */
 
 /* ------------------------------------------------------------------ */
@@ -116,8 +117,8 @@ typedef struct
 /* ------------------------------------------------------------------ */
 /* Initialisiert CAN1 (500 kbit/s) und startet ihn ohne Empfangs-Callback.
  * Bindet optional den Stromregler fuer dessen Telemetrie-Innengroessen.
- * Rueckgabe: CAN_OK oder der erste Fehler der Hardware-Schicht. */
-Can_Status_t CAN_CONTROLLER_INIT(can_controller_t *inst, current_controller_t *current);
+ * Rueckgabe: true bei Erfolg, false bei Initialisierungsfehler. */
+bool CAN_CONTROLLER_INIT(can_controller_t *inst, current_controller_t *current);
 
 /* Zyklisch aus dem Main-Loop aufrufen. Liest die Sensorwerte aus dem
  * Sensor-Controller (darf NULL sein, dann bleiben die letzten Werte gueltig)
@@ -140,5 +141,9 @@ void CAN_CONTROLLER_SEND_TELEMETRY(can_controller_t *inst, uint32_t mask);
  * Regler-Ausgangs- und Fehlerwerte. */
 void CAN_CONTROLLER_SET_LOOP_STATE(can_controller_t *inst, can_loop_id_t loop,
                                    int32_t output, int32_t error);
+
+/* Liest die naechste validierte Transport-Nachricht aus CAN. */
+bool CAN_CONTROLLER_READ_MESSAGE(can_controller_t *inst,
+                                 transport_message_t *message);
 
 #endif /* CORE_INCLUDES_CAN_CONTROLLER_H_ */

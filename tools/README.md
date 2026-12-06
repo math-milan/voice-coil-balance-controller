@@ -73,8 +73,10 @@ STEP <VOLT|CUR|MECH> <base> <step> [decim] [pre] [samples] [settle_ms]
 - `settle_ms`: Wartezeit auf `base` vor dem Aufzeichnungsbeginn
 
 Grenzen: ±500 mA bzw. ±2000 Duty (`software/Core/Includes/application/step_response.h`).
-Die Messung bricht ab, wenn der Supervisor auslöst (z. B. Überstrom), ein Sensor
-ungültig wird oder der Winkel den Bereich 25°–60° verlässt. Die bis dahin
+Die Messung bricht ab, wenn der Supervisor auslöst (z. B. Überstrom, oder die
+Wippe bewegt sich außerhalb von `SUPERVISOR_MIN/MAX_ANGLE_MDEG` zu schnell nach
+außen) oder ein Sensor ungültig wird. Die Ruhelage unterhalb von MIN ist
+erlaubt. Die bis dahin
 aufgezeichneten Daten werden trotzdem gesendet, der Grund steht in `status`.
 
 **Vorsicht:** Mit kleinen Sprüngen anfangen. Bei `MECH` ist das Vorzeichen

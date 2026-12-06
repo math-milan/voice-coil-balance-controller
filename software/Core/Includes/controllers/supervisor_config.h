@@ -14,24 +14,28 @@
 #define SUPERVISOR_OVERCURRENT_CONFIRM_SAMPLES 3
 #define SUPERVISOR_MOTION_CONFIRM_SAMPLES    2
 
-#define SUPERVISOR_MIN_ANGLE_MDEG           25000
+#define SUPERVISOR_MIN_ANGLE_MDEG           42000
 #define SUPERVISOR_MAX_ANGLE_MDEG           60000
 /*
  * Fehler 1: Ausserhalb [MIN, MAX] und Bewegung NACH AUSSEN schneller als
  * dieser Wert -> sofortige Abschaltung. Rueckbewegung zum Bereich hin wird
- * nicht bewertet, egal wie schnell.
+ * nicht bewertet, egal wie schnell. Nur bei aktivem Antrieb (drive_active):
+ * das Zurueckfallen auf den Anschlag nach dem Abschalten ist kein Fehler.
  */
-#define SUPERVISOR_MAX_ABS_VELOCITY_MDPS     50000
+#define SUPERVISOR_MAX_ABS_VELOCITY_MDPS     5000
 
 /*
- * Fehler 2: Wippe steht im Grenzbereich (naeher als LIMIT_ZONE an MIN/MAX oder
- * ausserhalb), es fliesst mehr als LIMIT_CURRENT und sie bewegt sich nicht mit
- * mindestens RETURN_VELOCITY nach innen -> nach LIMIT_STALL_TIME_MS Abschaltung.
- * Eine aktive Rueckregelung (Bewegung nach innen) setzt den Timer zurueck.
+ * Fehler 2 (Haengen am Anschlag): Wippe ist ununterbrochen ausserhalb
+ * [MIN, MAX], der Antrieb arbeitet (mittlerer |Strom| im Fenster mindestens
+ * LIMIT_CURRENT) und die Wippe kommt innerhalb eines Fensters von
+ * LIMIT_STALL_TIME_MS nicht mindestens LIMIT_MIN_PROGRESS nach innen voran
+ * -> Abschaltung. Ausgewertet wird der Netto-Winkelfortschritt ueber das
+ * Fenster statt der Momentangeschwindigkeit, damit ein Schwingen am
+ * Anschlag (wechselndes Vorzeichen von Strom und Geschwindigkeit) die
+ * Erkennung nicht ruecksetzt.
  */
-#define SUPERVISOR_LIMIT_ZONE_MDEG           3000
-#define SUPERVISOR_LIMIT_CURRENT_MA          300
-#define SUPERVISOR_LIMIT_RETURN_VELOCITY_MDPS 2000
+#define SUPERVISOR_LIMIT_CURRENT_MA          60
+#define SUPERVISOR_LIMIT_MIN_PROGRESS_MDEG   500
 #define SUPERVISOR_LIMIT_STALL_TIME_MS       500
 
 /* 0: Winkelgeber, 1: Motor-Encoder, 2: beide Quellen */

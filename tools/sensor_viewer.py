@@ -10,6 +10,8 @@ from tkinter import filedialog, messagebox, ttk
 import serial
 from serial.tools import list_ports
 
+from transport_frames import MSG_TELEMETRY, FrameDecoder, TextStream
+
 
 BAUD_RATE = 115200
 PLOT_WINDOW_SECONDS = 10.0
@@ -44,6 +46,8 @@ CSV_COLUMNS = (
     "speed_output_mA",
     "current_error_mA",
     "current_output",
+    "supervisor_tripped",
+    "supervisor_latched_events",
 )
 PLOT_SIGNALS = (
     ("Winkel", "angle_mdeg", 0.001, "°", "angle_valid"),
@@ -94,23 +98,28 @@ def parse_frame(line):
 
 
 def read_serial(port_name, stop_event, events):
+    decoder = FrameDecoder()
+    telemetry_text = TextStream()
     try:
-        with serial.Serial(port_name, BAUD_RATE, timeout=0.5) as connection:
+        with serial.Serial(port_name, BAUD_RATE, timeout=0.05) as connection:
             connection.reset_input_buffer()
             events.put(("connected", port_name))
             while not stop_event.is_set():
-                raw_line = connection.readline()
-                if not raw_line:
+                data = connection.read(connection.in_waiting or 1)
+                if not data:
                     continue
-                line = raw_line.decode("ascii", errors="replace").strip()
-                try:
-                    frame = parse_frame(line)
-                except ValueError:
-                    if events.qsize() < 100:
-                        events.put(("warning", "Unvollständige oder ungültige CSV-Zeile verworfen"))
-                    continue
-                if frame is not None:
-                    events.put(("data", frame))
+                for msg_type, _sequence, payload in decoder.feed(data):
+                    if msg_type != MSG_TELEMETRY:
+                        continue
+                    for line in telemetry_text.feed(payload):
+                        try:
+                            frame = parse_frame(line)
+                        except ValueError:
+                            if events.qsize() < 100:
+                                events.put(("warning", "Ungültige Telemetriezeile verworfen"))
+                            continue
+                        if frame is not None:
+                            events.put(("data", frame))
     except (serial.SerialException, OSError) as error:
         if not stop_event.is_set():
             events.put(("error", str(error)))

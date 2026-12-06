@@ -9,6 +9,7 @@
 
 #include "stm32f1xx_hal.h"
 #include "hardware/pwm.h"
+#include "hardware/led.h"
 
 /* Definiert in pwm.c. */
 extern TIM_HandleTypeDef htim1;
@@ -29,6 +30,12 @@ void Error_Handler(error_code_t error)
     }
 
     __disable_irq();
+
+    /* Status-LED dauerhaft an. LED_Init() erneut, falls der Fehler vor
+     * der regulaeren LED-Initialisierung in main() auftrat. */
+    LED_Init();
+    LED_On();
+
     for (;;)
     {
     }

@@ -4,10 +4,10 @@
  * Sprungantwort-Messung fuer die Reglerauslegung, siehe step_response.h.
  *
  * Erzeugung und Aufzeichnung laufen im Sample-Hook des Stromreglers
- * (ADC-ISR, 10 kHz). Der Hook setzt den neuen Sollwert nach der
- * PI-Berechnung; er wirkt damit ab dem naechsten Regeltakt, also genau ab
- * der naechsten Fenstergrenze. Im Sample steht der Sollwert, der waehrend
- * des Fensters tatsaechlich wirksam war.
+ * (TIM4-ISR, 10 kHz). Der Hook setzt den neuen Sollwert nach der PI-Berechnung;
+ * er wirkt damit ab dem naechsten Regeltakt, also genau ab der naechsten
+ * Fenstergrenze. Im Sample steht der Sollwert, der waehrend des Fensters
+ * tatsaechlich wirksam war.
  */
 
 #include "application/step_response.h"
@@ -15,6 +15,7 @@
 #include <stddef.h>
 #include <stdio.h>
 
+#include "common/error_handler.h"
 #include "hardware/adc_acquisition.h"
 #include "hardware/pwm.h"
 #include "hardware/serial_telemetry.h"
@@ -91,7 +92,7 @@ static void step_sample_hook(void *context, const current_controller_sample_t *s
 
     if (!s->enabled)
     {
-        /* Regler hat sich selbst abgeschaltet (Supervisor im ISR). */
+        /* Regler hat sich selbst abgeschaltet (Supervisor-Pruefung). */
         finish(inst, STEP_STATE_ABORTED, STEP_ABORT_SUPERVISOR);
         return;
     }
@@ -177,6 +178,10 @@ void STEP_RESPONSE_INIT(step_response_t *inst, current_controller_t *current)
     inst->abort_reason = STEP_ABORT_NONE;
     inst->count = 0U;
     inst->command = 0;
+    inst->dump_active = false;
+    inst->dump_phase = 0U;
+    inst->dump_index = 0U;
+    inst->dump_sensor = NULL;
     reset_window(inst);
 
     CURRENT_CONTROLLER_SET_SAMPLE_HOOK(current, step_sample_hook, inst);
@@ -316,73 +321,146 @@ bool STEP_RESPONSE_IS_FINISHED(const step_response_t *inst)
            ((inst->state == STEP_STATE_DONE) || (inst->state == STEP_STATE_ABORTED));
 }
 
-static void dump_line(char *line, int length)
-{
-    if ((length > 0) && ((size_t)length < STEP_DUMP_LINE_CAPACITY))
-    {
-        SERIAL_TELEMETRY_WRITE(line, (size_t)length);
-    }
-}
-
-void STEP_RESPONSE_DUMP(step_response_t *inst,
+bool STEP_RESPONSE_DUMP(step_response_t *inst,
                         const sensor_controller_t *sensor,
                         const sensor_data_t *sensors_end)
 {
-    char line[STEP_DUMP_LINE_CAPACITY];
-    const step_response_config_t *c;
-    const uint32_t ts_us = (inst != NULL) ? (inst->cfg.decimation * STEP_US_PER_TICK) : 0U;
-    uint32_t i;
-
-    if ((inst == NULL) || !STEP_RESPONSE_IS_FINISHED(inst))
+    if ((inst == NULL) || (sensor == NULL) ||
+        !STEP_RESPONSE_IS_FINISHED(inst) || inst->dump_active)
     {
-        return;
+        return false;
     }
 
-    c = &inst->cfg;
     if (sensors_end != NULL)
     {
         inst->vbus_end_mV = sensors_end->vbus_mV;
         inst->angle_end_mdeg = sensors_end->angle_mdeg;
     }
+    inst->dump_sensor = sensor;
+    inst->dump_phase = 0U;
+    inst->dump_index = 0U;
+    inst->dump_active = true;
+    return true;
+}
 
-    SERIAL_TELEMETRY_WRITE_STRING("#STEP_BEGIN\r\n");
-    dump_line(line, snprintf(line, sizeof(line), "#type=%s\r\n", STEP_RESPONSE_TYPE_NAME(c->type)));
-    dump_line(line, snprintf(line, sizeof(line), "#status=%s\r\n", abort_reason_name(inst->abort_reason)));
-    dump_line(line, snprintf(line, sizeof(line), "#command_unit=%s\r\n",
-                             (c->type == STEP_TYPE_VOLTAGE) ? "duty" : "mA"));
-    dump_line(line, snprintf(line, sizeof(line), "#base=%ld\r\n#step=%ld\r\n",
-                             (long)c->base, (long)c->step));
-    dump_line(line, snprintf(line, sizeof(line), "#base_rate_hz=%lu\r\n#decimation=%lu\r\n#ts_us=%lu\r\n",
-                             (unsigned long)CURRENT_CONTROLLER_SAMPLE_RATE_HZ,
-                             (unsigned long)c->decimation, (unsigned long)ts_us));
-    dump_line(line, snprintf(line, sizeof(line), "#pretrigger=%lu\r\n#samples=%lu\r\n#settle_ms=%lu\r\n",
-                             (unsigned long)c->pretrigger, (unsigned long)inst->count,
-                             (unsigned long)c->settle_ms));
-    dump_line(line, snprintf(line, sizeof(line), "#pwm_arr=%lu\r\n#duty_limit=%ld\r\n",
-                             (unsigned long)PWM_ARR, (long)OUTPUT_LIMIT));
-    dump_line(line, snprintf(line, sizeof(line), "#current_kp_q16=%ld\r\n#current_ki_ts_q16=%ld\r\n",
-                             (long)inst->current->pi.kp, (long)inst->current->pi.ki));
-    SERIAL_TELEMETRY_WRITE_STRING("#current_feedback_filter=fir_0.5_0.5\r\n");
-    dump_line(line, snprintf(line, sizeof(line), "#vbus_start_mV=%ld\r\n#vbus_end_mV=%ld\r\n",
-                             (long)inst->vbus_start_mV, (long)inst->vbus_end_mV));
-    dump_line(line, snprintf(line, sizeof(line), "#angle_start_mdeg=%ld\r\n#angle_end_mdeg=%ld\r\n",
-                             (long)inst->angle_start_mdeg, (long)inst->angle_end_mdeg));
-    dump_line(line, snprintf(line, sizeof(line), "#mosfet_temperature_mC=%ld\r\n#start_tick_ms=%lu\r\n",
-                             (long)inst->mosfet_temperature_mC, (unsigned long)inst->start_tick));
-    SERIAL_TELEMETRY_WRITE_STRING("index,t_us,command,current_mA,duty,angle_mdeg\r\n");
+bool STEP_RESPONSE_DUMP_UPDATE(step_response_t *inst)
+{
+    char line[STEP_DUMP_LINE_CAPACITY];
+    const step_response_config_t *c;
+    const uint32_t ts_us = (inst != NULL)
+                               ? (inst->cfg.decimation * STEP_US_PER_TICK)
+                               : 0U;
+    int length = 0;
 
-    for (i = 0U; i < inst->count; i++)
+    if ((inst == NULL) || !inst->dump_active)
     {
-        const step_sample_t *s = &step_buffer[i];
-        const int32_t t_us = ((int32_t)i - (int32_t)c->pretrigger) * (int32_t)ts_us;
-
-        dump_line(line, snprintf(line, sizeof(line), "%lu,%ld,%d,%d,%d,%ld\r\n",
-                                 (unsigned long)i, (long)t_us,
-                                 (int)s->command, (int)s->current_mA, (int)s->duty,
-                                 (long)SENSOR_CONTROLLER_ANGLE_RAW_X8_TO_MDEG(sensor, s->angle_raw_x8)));
+        return false;
     }
 
-    SERIAL_TELEMETRY_WRITE_STRING("#STEP_END\r\n");
+    c = &inst->cfg;
+    if ((inst->dump_phase == 16U) && (inst->dump_index >= inst->count))
+    {
+        inst->dump_phase = 17U;
+    }
 
-    inst->state = STEP_STATE_IDLE;
+    switch (inst->dump_phase)
+    {
+        case 0U: length = snprintf(line, sizeof(line), "#STEP_BEGIN\r\n"); break;
+        case 1U: length = snprintf(line, sizeof(line), "#type=%s\r\n", STEP_RESPONSE_TYPE_NAME(c->type)); break;
+        case 2U: length = snprintf(line, sizeof(line), "#status=%s\r\n", abort_reason_name(inst->abort_reason)); break;
+        case 3U:
+            length = snprintf(line, sizeof(line), "#command_unit=%s\r\n",
+                              (c->type == STEP_TYPE_VOLTAGE) ? "duty" : "mA");
+            break;
+        case 4U: length = snprintf(line, sizeof(line), "#base=%ld\r\n#step=%ld\r\n", (long)c->base, (long)c->step); break;
+        case 5U:
+            length = snprintf(line, sizeof(line), "#base_rate_hz=%lu\r\n#decimation=%lu\r\n#ts_us=%lu\r\n",
+                              (unsigned long)CURRENT_CONTROLLER_SAMPLE_RATE_HZ,
+                              (unsigned long)c->decimation, (unsigned long)ts_us);
+            break;
+        case 6U:
+            length = snprintf(line, sizeof(line), "#pretrigger=%lu\r\n#samples=%lu\r\n#settle_ms=%lu\r\n",
+                              (unsigned long)c->pretrigger, (unsigned long)inst->count,
+                              (unsigned long)c->settle_ms);
+            break;
+        case 7U:
+            length = snprintf(line, sizeof(line), "#pwm_arr=%lu\r\n#duty_limit=%ld\r\n",
+                              (unsigned long)PWM_ARR, (long)OUTPUT_LIMIT);
+            break;
+        case 8U:
+            length = snprintf(line, sizeof(line), "#current_kp_q16=%ld\r\n#current_ki_ts_q16=%ld\r\n",
+                              (long)inst->current->pi.kp, (long)inst->current->pi.ki);
+            break;
+        case 9U: length = snprintf(line, sizeof(line), "#current_feedback_filter=fir_0.5_0.5\r\n"); break;
+        case 10U:
+            length = snprintf(line, sizeof(line), "#vbus_start_mV=%ld\r\n#vbus_end_mV=%ld\r\n",
+                              (long)inst->vbus_start_mV, (long)inst->vbus_end_mV);
+            break;
+        case 11U:
+            length = snprintf(line, sizeof(line), "#angle_start_mdeg=%ld\r\n#angle_end_mdeg=%ld\r\n",
+                              (long)inst->angle_start_mdeg, (long)inst->angle_end_mdeg);
+            break;
+        case 12U:
+            length = snprintf(line, sizeof(line), "#mosfet_temperature_mC=%ld\r\n#start_tick_ms=%lu\r\n",
+                              (long)inst->mosfet_temperature_mC, (unsigned long)inst->start_tick);
+            break;
+        case 13U: length = snprintf(line, sizeof(line), "index,t_us,command,current_mA,duty,angle_mdeg\r\n"); break;
+        case 14U:
+            if (inst->dump_index < inst->count)
+            {
+                const step_sample_t *sample = &step_buffer[inst->dump_index];
+                const int32_t time_us =
+                    ((int32_t)inst->dump_index - (int32_t)c->pretrigger) * (int32_t)ts_us;
+                length = snprintf(line, sizeof(line), "%lu,%ld,%d,%d,%d,%ld\r\n",
+                                  (unsigned long)inst->dump_index, (long)time_us,
+                                  (int)sample->command, (int)sample->current_mA,
+                                  (int)sample->duty,
+                                  (long)SENSOR_CONTROLLER_ANGLE_RAW_X8_TO_MDEG(
+                                      inst->dump_sensor, sample->angle_raw_x8));
+            }
+            else
+            {
+                inst->dump_phase = 15U;
+                length = snprintf(line, sizeof(line), "#STEP_END\r\n");
+            }
+            break;
+        case 15U: length = snprintf(line, sizeof(line), "#STEP_END\r\n"); break;
+        default:
+            inst->dump_active = false;
+            inst->state = STEP_STATE_IDLE;
+            return false;
+    }
+
+    if ((length <= 0) || ((size_t)length >= sizeof(line)))
+    {
+        inst->dump_active = false;
+        inst->state = STEP_STATE_IDLE;
+        Error_Handler(ERROR_UART_COMMUNICATION);
+        return false;
+    }
+    if (!SERIAL_TELEMETRY_TRY_WRITE(line, (size_t)length))
+    {
+        return true;
+    }
+
+    if (inst->dump_phase == 14U)
+    {
+        inst->dump_index++;
+    }
+    else if (inst->dump_phase == 15U)
+    {
+        inst->dump_active = false;
+        inst->state = STEP_STATE_IDLE;
+        return false;
+    }
+    else
+    {
+        inst->dump_phase++;
+    }
+    return true;
+}
+
+bool STEP_RESPONSE_IS_DUMPING(const step_response_t *inst)
+{
+    return (inst != NULL) && inst->dump_active;
 }

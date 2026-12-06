@@ -15,6 +15,7 @@
 #define PWM_DEADTIME_REG 22u  /* 22 Timer-Ticks * 13,889 ns = 305,6 ns */
 
 TIM_HandleTypeDef htim1;
+TIM_HandleTypeDef htim4;
 
 static void PWM_Pins_Set_AF(void)
 {
@@ -52,6 +53,26 @@ static void PWM_Pins_Set_Off(void)
 
     GPIO_InitStruct.Pin = GPIO_PIN_PWM_LS1 | GPIO_PIN_PWM_LS2;
     HAL_GPIO_Init(GPIO_PIN_PWM_LS1_PORT, &GPIO_InitStruct);
+}
+
+static void PWM_CurrentControllerTimer_Init(void)
+{
+    __HAL_RCC_TIM4_CLK_ENABLE();
+
+    htim4.Instance = TIM4;
+    htim4.Init.Prescaler = 71U; /* APB1 timer clock 72 MHz -> 1 MHz */
+    htim4.Init.CounterMode = TIM_COUNTERMODE_UP;
+    htim4.Init.Period = 99U; /* 10 kHz */
+    htim4.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
+    htim4.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
+
+    if (HAL_TIM_Base_Init(&htim4) != HAL_OK)
+    {
+        Error_Handler(ERROR_PWM_INIT);
+    }
+
+    HAL_NVIC_SetPriority(TIM4_IRQn, 2U, 0U);
+    HAL_NVIC_EnableIRQ(TIM4_IRQn);
 }
 
 /**
@@ -137,6 +158,7 @@ void MX_TIM1_Init(void)
         Error_Handler(ERROR_PWM_INIT);
     }
 
+    PWM_CurrentControllerTimer_Init();
 }
 
 /**
@@ -167,6 +189,14 @@ void Motor_PWM_Start(void)
                             TIM_CCER_CC3E  | TIM_CCER_CC4E;   // CC3/CC4 nur intern
     __HAL_TIM_MOE_ENABLE(&htim1);
     __HAL_TIM_ENABLE(&htim1);
+
+    /* Start shortly after the injected ADC conversion at the TIM1 peak. */
+    __HAL_TIM_SET_COUNTER(&htim4, 45U);
+    __HAL_TIM_CLEAR_FLAG(&htim4, TIM_FLAG_UPDATE);
+    if (HAL_TIM_Base_Start_IT(&htim4) != HAL_OK)
+    {
+        Error_Handler(ERROR_PWM_INIT);
+    }
 }
 
 void Motor_PWM_Stop(void)
@@ -177,6 +207,8 @@ void Motor_PWM_Stop(void)
     }
 
     __HAL_TIM_MOE_DISABLE(&htim1);
+    HAL_TIM_Base_Stop_IT(&htim4);
+    __HAL_TIM_CLEAR_FLAG(&htim4, TIM_FLAG_UPDATE);
     htim1.Instance->CCER &= ~(TIM_CCER_CC1E | TIM_CCER_CC1NE |
                               TIM_CCER_CC2E | TIM_CCER_CC2NE);
     __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_1, 0);

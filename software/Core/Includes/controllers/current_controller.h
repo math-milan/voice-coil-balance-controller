@@ -10,7 +10,7 @@
 
 #define OUTPUT_LIMIT 2000
 
-/* Abtastrate des Stromreglers (= PWM-Frequenz, ein Aufruf je Injected-ADC-Wandlung). */
+/* PWM-, ADC- und TIM4-Stromregler-Update-Rate. */
 #define CURRENT_CONTROLLER_SAMPLE_RATE_HZ 10000U
 
 #include <stdint.h>
@@ -33,7 +33,7 @@ typedef struct {
 	bool enabled;           /* Bruecke in diesem Takt aktiv */
 } current_controller_sample_t;
 
-/* Wird am Ende jedes Regeltakts aus dem ADC-ISR aufgerufen. Muss kurz sein. */
+/* Wird nach einer neuen Strommessung aus CURRENT_CONTROLLER_UPDATE aufgerufen. */
 typedef void (*current_controller_sample_hook_t)(void *context,
                                                  const current_controller_sample_t *sample);
 
@@ -51,10 +51,17 @@ typedef struct {
 	volatile int32_t zero_calibration_sum;
 	volatile bool zero_calibration_complete;
 
+	/* Aktuelle Messwerte und Sequenznummer, ausschliesslich im ADC-Callback gesetzt. */
+	volatile int32_t measured_current_mA;
+	volatile int32_t raw_current_mA;
+	volatile uint32_t measurement_sequence;
+	uint32_t processed_measurement_sequence;
+	uint32_t missed_measurement_samples;
+
 	volatile int32_t current_setpoint;
 	volatile bool enable;
 
-	/* Letzte Regler-Innengroessen (in der ISR mitschrieben, fuer Telemetrie). */
+	/* Letzte Regler-Innengroessen fuer Telemetrie. */
 	volatile int32_t last_output;   /* PI-Ausgang (= Stellgroesse) */
 	volatile int32_t last_error;    /* current_setpoint - gemessener Strom (mA) */
 
@@ -95,11 +102,12 @@ bool CURRENT_CONTROLLER_IS_ZERO_CALIBRATION_COMPLETE(const current_controller_t 
  * +-OUTPUT_LIMIT begrenzt. Beim Ausschalten startet der PI stossfrei bei 0. */
 void CURRENT_CONTROLLER_SET_OPEN_LOOP(current_controller_t *inst, bool enable, int32_t duty);
 
-/* Registriert einen Hook (NULL zum Entfernen), der je Regeltakt im ISR laeuft. */
+/* Registriert einen Hook (NULL zum Entfernen), der je Regeltakt laeuft. */
 void CURRENT_CONTROLLER_SET_SAMPLE_HOOK(current_controller_t *inst,
                                         current_controller_sample_hook_t hook,
                                         void *context);
 
-void CURRENT_CONTROLLER_PROCESS_SAMPLE(current_controller_t *inst, uint16_t raw_current);
+/* Verarbeitet den neuesten ADC-Messwert. Aus Vordergrund oder Timerkontext aufrufbar. */
+void CURRENT_CONTROLLER_UPDATE(current_controller_t *inst);
 
 #endif /* CORE_INCLUDES_CURRENT_CONTROLLER_H_ */

@@ -69,6 +69,8 @@ volatile uint16_t adc_injected = 0;
 /* Counts injected conversions; a value of ~10000 after 1 s confirms the
  * TIM1_CC4 trigger runs at 10 kHz. */
 volatile uint32_t adc_injected_count = 0;
+volatile uint32_t adc_regular_sequence = 0;
+volatile uint32_t adc_regular_timestamp = 0;
 
 static void ADC_GPIO_Init(void);
 static void ADC_DMA_Init(void);
@@ -235,6 +237,8 @@ void HAL_ADC_ConvCpltCallback(ADC_HandleTypeDef *hadc)
 {
     if (hadc->Instance == ADC1)
     {
+        adc_regular_timestamp = DWT->CYCCNT;
+        adc_regular_sequence++;
         adc_regular_ready = 1;
     }
 }

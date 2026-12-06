@@ -8,6 +8,7 @@
 #include "controllers/motion_controller.h"
 #include "controllers/sensor_controller.h"
 #include "controllers/supervisor_controller.h"
+#include "controllers/task_scheduler.h"
 
 typedef enum {
     CTR_UNINITIATED = 0,
@@ -23,11 +24,14 @@ typedef struct
     supervisor_controller_t supervisor;
     current_controller_t current;
     motion_controller_t motion;
+    task_scheduler_t scheduler;
 
     motor_controller_state_t state;
     bool initialized;
     uint32_t startup_tick;
-    uint32_t last_motion_sample_tick;
+    uint32_t scheduled_motion_sequence;
+    uint32_t foreground_loop_max_ticks;
+    uint32_t foreground_loop_overruns;
 
 } motor_controller_application_t;
 
@@ -41,7 +45,7 @@ bool MOTOR_CONTROLLER_APPLICATION_INIT(
     motor_controller_application_t *inst,
     I2C_HandleTypeDef *hi2c);
 
-/* Call continuously from the foreground loop. The current loop runs from ADC ISR. */
+/* Call continuously from the foreground loop; current control runs from TIM4. */
 void MOTOR_CONTROLLER_APPLICATION_UPDATE(motor_controller_application_t *inst);
 
 #endif /* MOTOR_CONTROLLER_APPLICATION_H_ */

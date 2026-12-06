@@ -7,11 +7,15 @@
  * Position PI: mdeg -> mdps; speed PI: mdps -> mA.
  * Erst nach ruhigem Einschwingen langsam erhoehen.
  */
-#define POSITION_PI_KP_Q16        4192
-#define POSITION_PI_KI_Q16        0
+// #define POSITION_PI_KP_Q16        4192
+// #define POSITION_PI_KI_Q16        0
 
-#define SPEED_PI_KP_Q16           1147
-#define SPEED_PI_KI_Q16           600
+// #define SPEED_PI_KP_Q16           1147
+// #define SPEED_PI_KI_Q16           600
+#define POSITION_PI_KP_Q16  205887
+#define POSITION_PI_KI_Q16  0
+#define SPEED_PI_KP_Q16     14374
+#define SPEED_PI_KI_Q16     452
 
 #define SPEED_SETPOINT_LIMIT_MDPS 15000
 #define CURRENT_SETPOINT_LIMIT_MA 150

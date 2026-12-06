@@ -146,8 +146,8 @@ void HAL_TIM_Encoder_MspDeInit(TIM_HandleTypeDef *htim)
  * @brief  MSP-Initialisierung fuer I2C1 (TMP102).
  *         PB8 -> I2C1_SCL, PB9 -> I2C1_SDA (AFIO-Remap), Open-Drain
  *         mit externen Pull-ups.
- *         Der Treiber arbeitet blockierend (HAL_I2C_Mem_Read/Write), daher
- *         werden keine I2C-Interrupts in der NVIC freigeschaltet.
+ *         Der TMP102 wird asynchron (HAL_I2C_Mem_Read_IT/Mem_Write_IT)
+ *         betrieben, daher sind die I2C1-Interrupts freigeschaltet.
  */
 void HAL_I2C_MspInit(I2C_HandleTypeDef *hi2c)
 {
@@ -164,6 +164,11 @@ void HAL_I2C_MspInit(I2C_HandleTypeDef *hi2c)
         HAL_GPIO_Init(GPIO_PIN_I2C1_SCL_PORT, &GPIO_InitStruct);
 
         __HAL_RCC_I2C1_CLK_ENABLE();
+
+        HAL_NVIC_SetPriority(I2C1_EV_IRQn, 3U, 0U);
+        HAL_NVIC_EnableIRQ(I2C1_EV_IRQn);
+        HAL_NVIC_SetPriority(I2C1_ER_IRQn, 3U, 0U);
+        HAL_NVIC_EnableIRQ(I2C1_ER_IRQn);
     }
 }
 
@@ -177,6 +182,8 @@ void HAL_I2C_MspDeInit(I2C_HandleTypeDef *hi2c)
         __HAL_RCC_I2C1_CLK_DISABLE();
 
         HAL_GPIO_DeInit(GPIO_PIN_I2C1_SCL_PORT, GPIO_PIN_I2C1_SCL | GPIO_PIN_I2C1_SDA);
+        HAL_NVIC_DisableIRQ(I2C1_EV_IRQn);
+        HAL_NVIC_DisableIRQ(I2C1_ER_IRQn);
     }
 }
 

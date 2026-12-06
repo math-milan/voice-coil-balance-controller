@@ -39,6 +39,10 @@ typedef struct
     uint32_t motion_confirm_samples;
     bool limit_stall_active;
     uint32_t limit_stall_start_tick;
+    int32_t limit_stall_start_angle_mdeg;
+    uint32_t limit_stall_current_sum_mA;
+    uint32_t limit_stall_samples;
+    volatile bool drive_active;
 } supervisor_controller_t;
 
 void SUPERVISOR_CONTROLLER_INIT(supervisor_controller_t *inst);
@@ -54,6 +58,10 @@ bool SUPERVISOR_CONTROLLER_UPDATE_CURRENT(supervisor_controller_t *inst,
 /* Clears the trip only when the current sensor snapshot has no active events. */
 bool SUPERVISOR_CONTROLLER_RESET(supervisor_controller_t *inst,
                                  const sensor_data_t *data);
+
+/* Antrieb (Stromregler/Bruecke) aktiv? Nur dann wird das Haengen am
+ * Anschlag bewertet; die passive Wippe in Ruhelage loest nichts aus. */
+void SUPERVISOR_CONTROLLER_SET_DRIVE_ACTIVE(supervisor_controller_t *inst, bool active);
 
 bool SUPERVISOR_CONTROLLER_IS_TRIPPED(const supervisor_controller_t *inst);
 uint32_t SUPERVISOR_CONTROLLER_GET_ACTIVE_EVENTS(const supervisor_controller_t *inst);

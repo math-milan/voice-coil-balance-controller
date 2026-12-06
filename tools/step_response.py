@@ -90,9 +90,12 @@ class StepBlockParser:
 def capture(port_name, command, timeout_s):
     import serial
 
+    from transport_frames import MSG_STEP_RESPONSE, LineReader
+
     parser = StepBlockParser()
 
-    with serial.Serial(port_name, BAUD_RATE, timeout=0.5) as connection:
+    with serial.Serial(port_name, BAUD_RATE, timeout=0.05) as connection:
+        reader = LineReader(connection)
         connection.reset_input_buffer()
         connection.write(b"\r\n")
         connection.write((command + "\r\n").encode("ascii"))
@@ -100,22 +103,23 @@ def capture(port_name, command, timeout_s):
 
         deadline = time.monotonic() + timeout_s
         while time.monotonic() < deadline:
-            raw = connection.readline()
-            if not raw:
-                continue
-            line = raw.decode("ascii", errors="replace").strip()
+            for msg_type, line in reader.read_lines():
+                # Zyklische Telemetrie (Typ 1) gehoert nicht zur Messung.
+                if msg_type != MSG_STEP_RESPONSE:
+                    continue
+                line = line.strip()
 
-            result = parser.feed(line)
-            if result is None:
-                if line.startswith("#OK STEP") or line.startswith("#ERR"):
-                    print(line)
-                    if line.startswith("#ERR"):
-                        raise RuntimeError(line)
-                continue
-            if result[0] == "block":
-                return result[1]
-            if len(parser.rows) and len(parser.rows) % 200 == 0:
-                print(f"{len(parser.rows)} Samples", end="\r")
+                result = parser.feed(line)
+                if result is None:
+                    if line.startswith("#OK STEP") or line.startswith("#ERR"):
+                        print(line)
+                        if line.startswith("#ERR"):
+                            raise RuntimeError(line)
+                    continue
+                if result[0] == "block":
+                    return result[1]
+                if len(parser.rows) and len(parser.rows) % 200 == 0:
+                    print(f"{len(parser.rows)} Samples", end="\r")
 
     raise TimeoutError("Keine vollstaendige Antwort (#STEP_END) innerhalb des Timeouts")
 

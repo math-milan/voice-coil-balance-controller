@@ -3,8 +3,8 @@
  *
  * Sprungantwort-Messung fuer die Reglerauslegung.
  *
- * Drei Versuche, alle im Takt des Stromreglers (10 kHz, ADC-ISR) erzeugt und
- * aufgezeichnet, damit Sprungzeitpunkt und Abtastung exakt synchron sind:
+ * Drei Versuche, bei jeder neuen Strommessung (10-kHz-TIM4-Update) erzeugt
+ * und aufgezeichnet:
  *
  *   STEP_TYPE_VOLTAGE    Spannungssprung im offenen Kreis (Duty-Sprung, PI
  *                        umgangen) -> Strecke Spannung -> Strom (R, L, Totzeit)
@@ -95,7 +95,7 @@ typedef struct
     volatile step_state_t state;
     volatile step_abort_reason_t abort_reason;
 
-    /* nur im ISR benutzt */
+    /* nur im Sample-Hook benutzt */
     uint32_t settle_left;
     uint32_t window_count;
     int32_t acc_current;
@@ -111,6 +111,10 @@ typedef struct
     int32_t angle_start_mdeg;
     int32_t angle_end_mdeg;
     int32_t mosfet_temperature_mC;
+    bool dump_active;
+    uint32_t dump_phase;
+    uint32_t dump_index;
+    const sensor_controller_t *dump_sensor;
 } step_response_t;
 
 /* Bindet den Recorder an den Stromregler (registriert den Sample-Hook). */
@@ -135,11 +139,13 @@ bool STEP_RESPONSE_IS_ACTIVE(const step_response_t *inst);
 /* true, wenn der Versuch fertig oder abgebrochen ist und Daten vorliegen. */
 bool STEP_RESPONSE_IS_FINISHED(const step_response_t *inst);
 
-/* Gibt Kopf und Messdaten blockierend ueber UART aus und setzt den Recorder
- * auf IDLE. Nur bei abgeschalteter Bruecke aufrufen. */
-void STEP_RESPONSE_DUMP(step_response_t *inst,
+/* Startet die gepufferte, nichtblockierende Ausgabe bei abgeschalteter Bruecke. */
+bool STEP_RESPONSE_DUMP(step_response_t *inst,
                         const sensor_controller_t *sensor,
                         const sensor_data_t *sensors_end);
+/* Schreibt höchstens eine Zeile; true bedeutet, dass weitere Ausgabe ansteht. */
+bool STEP_RESPONSE_DUMP_UPDATE(step_response_t *inst);
+bool STEP_RESPONSE_IS_DUMPING(const step_response_t *inst);
 
 const char *STEP_RESPONSE_TYPE_NAME(step_type_t type);
 

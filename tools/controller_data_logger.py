@@ -26,6 +26,7 @@ import serial
 
 from sensor_viewer import BAUD_RATE, CSV_COLUMNS, parse_frame
 from step_response import StepBlockParser, save as save_step_block, summarize
+from transport_frames import MSG_TELEMETRY, LineReader
 
 
 HOST_COLUMNS = ("received_host_utc", "received_host_ms")
@@ -81,7 +82,8 @@ def collect(port_name, output_name, duration_s, commands, max_steps, interactive
     write_lock = threading.Lock()
     stdin_stop = threading.Event()
 
-    with serial.Serial(port_name, BAUD_RATE, timeout=0.5) as connection:
+    with serial.Serial(port_name, BAUD_RATE, timeout=0.05) as connection:
+        reader = LineReader(connection)
         with open(output_name, "w", newline="", encoding="utf-8") as output:
             writer = csv.writer(output)
             writer.writerow(HOST_COLUMNS + CSV_COLUMNS)
@@ -106,52 +108,49 @@ def collect(port_name, output_name, duration_s, commands, max_steps, interactive
                     if elapsed >= duration_s:
                         break
 
-                raw_line = connection.readline()
-                if not raw_line:
-                    continue
-
-                line = raw_line.decode("ascii", errors="replace").strip()
-
-                # Sprungantwort-Block erkennen und separat speichern.
-                result = step_parser.feed(line)
-                if result is not None:
-                    if result[0] == "step":
-                        if line == "#STEP_BEGIN":
-                            print("\nMessblock erkannt, empfange Daten ...")
+                for msg_type, line in reader.read_lines():
+                    line = line.strip()
+                    if msg_type == MSG_TELEMETRY:
+                        try:
+                            frame = parse_frame(line)
+                        except ValueError:
+                            continue
+                        if frame is None:
+                            continue
+                        writer.writerow(
+                            (utc_iso8601(), time.time_ns() // 1_000_000)
+                            + tuple(frame[column] for column in CSV_COLUMNS)
+                        )
+                        sample_count += 1
+                        if sample_count % 100 == 0:
+                            output.flush()
+                            print(f"{sample_count} Datensaetze gespeichert", end="\r")
                         continue
-                    meta, header, rows = result[1]
-                    step_count += 1
-                    if header is None:
-                        print(f"\nMessblock {step_count} ohne Daten verworfen")
-                    else:
-                        step_name = step_output_name(output_name, step_count, meta)
-                        save_step_block(step_name, meta, header, rows)
-                        print(f"Messblock {step_count} gespeichert: {step_name} ({len(rows)} Samples)")
-                        summarize(meta, header, rows)
-                    if max_steps is not None and step_count >= max_steps:
-                        break
-                    continue
 
-                # Antworten der Firmware (#OK, #ERR, #HELP) anzeigen.
-                if line.startswith("#"):
-                    print(f"\n{line}")
-                    continue
+                    # Sprungantwort-Block erkennen und separat speichern.
+                    result = step_parser.feed(line)
+                    if result is not None:
+                        if result[0] == "step":
+                            if line == "#STEP_BEGIN":
+                                print("\nMessblock erkannt, empfange Daten ...")
+                            continue
+                        meta, header, rows = result[1]
+                        step_count += 1
+                        if header is None:
+                            print(f"\nMessblock {step_count} ohne Daten verworfen")
+                        else:
+                            step_name = step_output_name(output_name, step_count, meta)
+                            save_step_block(step_name, meta, header, rows)
+                            print(f"Messblock {step_count} gespeichert: {step_name} ({len(rows)} Samples)")
+                            summarize(meta, header, rows)
+                        if max_steps is not None and step_count >= max_steps:
+                            stop_requested = True
+                            break
+                        continue
 
-                try:
-                    frame = parse_frame(line)
-                except ValueError:
-                    continue
-                if frame is None:
-                    continue
-
-                writer.writerow(
-                    (utc_iso8601(), time.time_ns() // 1_000_000)
-                    + tuple(frame[column] for column in CSV_COLUMNS)
-                )
-                sample_count += 1
-                if sample_count % 100 == 0:
-                    output.flush()
-                    print(f"{sample_count} Datensaetze gespeichert", end="\r")
+                    # Antworten der Firmware (#OK, #ERR, #HELP) anzeigen.
+                    if line.startswith("#"):
+                        print(f"\n{line}")
 
     stdin_stop.set()
     print()

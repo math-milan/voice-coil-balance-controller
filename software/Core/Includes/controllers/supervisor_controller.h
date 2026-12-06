@@ -24,7 +24,8 @@ typedef enum
     SUPERVISOR_EVENT_ANGLE_INVALID                = (1u << 10),
     SUPERVISOR_EVENT_ANGLE_OUT_OF_RANGE           = (1u << 11),
     SUPERVISOR_EVENT_ANGLE_VELOCITY_INVALID       = (1u << 12),
-    SUPERVISOR_EVENT_ANGLE_VELOCITY_TOO_HIGH      = (1u << 13)
+    SUPERVISOR_EVENT_ANGLE_VELOCITY_TOO_HIGH      = (1u << 13),
+    SUPERVISOR_EVENT_LIMIT_STALL                  = (1u << 14)
 } supervisor_event_t;
 
 typedef struct
@@ -36,6 +37,8 @@ typedef struct
     volatile uint32_t current_active_events;
     uint32_t overcurrent_confirm_samples;
     uint32_t motion_confirm_samples;
+    bool limit_stall_active;
+    uint32_t limit_stall_start_tick;
 } supervisor_controller_t;
 
 void SUPERVISOR_CONTROLLER_INIT(supervisor_controller_t *inst);

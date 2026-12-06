@@ -5,7 +5,7 @@ import threading
 from collections import deque
 import time
 import tkinter as tk
-from tkinter import messagebox, ttk
+from tkinter import filedialog, messagebox, ttk
 
 import serial
 from serial.tools import list_ports
@@ -38,6 +38,12 @@ CSV_COLUMNS = (
     "speed_setpoint_mdps",
     "motion_current_setpoint_mA",
     "current_setpoint_mA",
+    "position_error_mdeg",
+    "position_output_mdps",
+    "speed_error_mdps",
+    "speed_output_mA",
+    "current_error_mA",
+    "current_output",
 )
 PLOT_SIGNALS = (
     ("Winkel", "angle_mdeg", 0.001, "°", "angle_valid"),
@@ -62,6 +68,12 @@ PLOT_SIGNALS = (
     ("Geschwindigkeits-Sollwert", "speed_setpoint_mdps", 0.001, "°/s", None),
     ("Strom-Sollwert Motion", "motion_current_setpoint_mA", 1.0, "mA", None),
     ("Strom-Sollwert Regler", "current_setpoint_mA", 1.0, "mA", None),
+    ("Positionsfehler", "position_error_mdeg", 0.001, "°", None),
+    ("Positionsausgang", "position_output_mdps", 0.001, "°/s", None),
+    ("Geschwindigkeitsfehler", "speed_error_mdps", 0.001, "°/s", None),
+    ("Geschwindigkeitsausgang", "speed_output_mA", 1.0, "mA", None),
+    ("Stromfehler", "current_error_mA", 1.0, "mA", None),
+    ("Stromausgang", "current_output", 1.0, "PWM-Code", None),
 )
 
 
@@ -84,6 +96,7 @@ def parse_frame(line):
 def read_serial(port_name, stop_event, events):
     try:
         with serial.Serial(port_name, BAUD_RATE, timeout=0.5) as connection:
+            connection.reset_input_buffer()
             events.put(("connected", port_name))
             while not stop_event.is_set():
                 raw_line = connection.readline()
@@ -93,7 +106,8 @@ def read_serial(port_name, stop_event, events):
                 try:
                     frame = parse_frame(line)
                 except ValueError:
-                    events.put(("warning", "Unvollständige oder ungültige CSV-Zeile verworfen"))
+                    if events.qsize() < 100:
+                        events.put(("warning", "Unvollständige oder ungültige CSV-Zeile verworfen"))
                     continue
                 if frame is not None:
                     events.put(("data", frame))
@@ -115,8 +129,10 @@ class SensorViewer:
         self.status_var = tk.StringVar(value="Getrennt")
         self.sample_var = tk.StringVar(value="Noch keine Messdaten")
         self.plot_var = tk.StringVar(value=PLOT_SIGNALS[0][0])
+        self.record_file = None
+        self.record_csv = None
         self.plot_history = {
-            label: deque(maxlen=500) for label, *_ in PLOT_SIGNALS
+            label: deque(maxlen=1000) for label, *_ in PLOT_SIGNALS
         }
 
         root.title("STM32 Sensor Live-Viewer")
@@ -195,6 +211,10 @@ class SensorViewer:
         footer.columnconfigure(0, weight=1)
         ttk.Label(footer, textvariable=self.status_var).grid(row=0, column=0, sticky="w")
         ttk.Label(footer, textvariable=self.sample_var).grid(row=0, column=1, sticky="e")
+        self.record_button = ttk.Button(
+            footer, text="Aufzeichnung starten", command=self.toggle_recording
+        )
+        self.record_button.grid(row=0, column=2, padx=(10, 0), sticky="e")
 
         self.measurements = (
             ("Winkel", "angle_mdeg", lambda value: f"{value / 1000:.3f}", "°", "angle_valid"),
@@ -255,6 +275,30 @@ class SensorViewer:
             ),
             ("Strom-Sollwert Motion", "motion_current_setpoint_mA", str, "mA", None),
             ("Strom-Sollwert Regler", "current_setpoint_mA", str, "mA", None),
+            (
+                "Positionsfehler",
+                "position_error_mdeg",
+                lambda value: f"{value / 1000:.3f}",
+                "°",
+                None,
+            ),
+            (
+                "Positionsausgang",
+                "position_output_mdps",
+                lambda value: f"{value / 1000:.3f}",
+                "°/s",
+                None,
+            ),
+            (
+                "Geschwindigkeitsfehler",
+                "speed_error_mdps",
+                lambda value: f"{value / 1000:.3f}",
+                "°/s",
+                None,
+            ),
+            ("Geschwindigkeitsausgang", "speed_output_mA", str, "mA", None),
+            ("Stromfehler", "current_error_mA", str, "mA", None),
+            ("Stromausgang", "current_output", str, "PWM-Code", None),
         )
         for label, *_ in self.measurements:
             self.table.insert("", "end", iid=label, values=(label, "—", "", "Warte auf Daten"))
@@ -293,6 +337,7 @@ class SensorViewer:
         self.status_var.set(f"Verbinde mit {port_name}...")
 
     def process_events(self):
+        latest_data = None
         while True:
             try:
                 event, payload = self.events.get_nowait()
@@ -302,7 +347,7 @@ class SensorViewer:
             if event == "connected":
                 self.status_var.set(f"Verbunden: {payload} @ {BAUD_RATE} Baud")
             elif event == "data":
-                self.update_values(payload)
+                latest_data = payload
             elif event == "warning":
                 self.status_var.set(payload)
             elif event == "error":
@@ -312,6 +357,9 @@ class SensorViewer:
                 self.status_var.set(
                     f"Verbindungsfehler: {self.last_error}" if self.last_error else "Getrennt"
                 )
+
+        if latest_data is not None:
+            self.update_values(latest_data)
 
         self.root.after(50, self.process_events)
 
@@ -323,6 +371,9 @@ class SensorViewer:
             else:
                 status = "Gültig" if frame[valid_field] else "Ungültig"
             self.table.item(label, values=(label, value, unit, status))
+        if self.record_csv is not None:
+            self.record_csv.writerow(frame[column] for column in CSV_COLUMNS)
+            self.record_file.flush()
         self.sample_var.set(f"STM32-Zeit: {frame['time_ms']} ms")
         self.status_var.set("Live-Daten werden empfangen")
         now = time.monotonic()
@@ -411,7 +462,35 @@ class SensorViewer:
         canvas.create_line(left, top, left, bottom, fill="#777777")
         canvas.create_line(left, bottom, right, bottom, fill="#777777")
 
+    def toggle_recording(self):
+        if self.record_csv is not None:
+            self.record_file.close()
+            self.record_file = None
+            self.record_csv = None
+            self.record_button.configure(text="Aufzeichnung starten")
+            self.status_var.set("Aufzeichnung beendet")
+            return
+
+        timestamp = time.strftime("%Y%m%d-%H%M%S")
+        output = filedialog.asksaveasfilename(
+            title="Telemetrie-Aufzeichnung speichern",
+            initialfile=f"controller_telemetry_{timestamp}.csv",
+            defaultextension=".csv",
+            filetypes=(("CSV-Dateien", "*.csv"), ("Alle Dateien", "*.*")),
+        )
+        if not output:
+            return
+
+        self.record_file = open(output, "w", newline="", encoding="utf-8")
+        self.record_csv = csv.writer(self.record_file)
+        self.record_csv.writerow(CSV_COLUMNS)
+        self.record_file.flush()
+        self.record_button.configure(text="Aufzeichnung stoppen")
+        self.status_var.set(f"Aufzeichnung: {output}")
+
     def close(self):
+        if self.record_file is not None:
+            self.record_file.close()
         if self.stop_event is not None:
             self.stop_event.set()
         self.root.destroy()

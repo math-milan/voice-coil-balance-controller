@@ -2,6 +2,54 @@
 
 #include <stddef.h>
 
+#define SUPERVISOR_ANGLE_CENTER_MDEG     ((SUPERVISOR_MIN_ANGLE_MDEG + SUPERVISOR_MAX_ANGLE_MDEG) / 2)
+
+/* Geschwindigkeit in Richtung der naechstgelegenen Grenze (>0 = nach aussen). */
+static int32_t outward_velocity_mdps(int32_t angle_mdeg, int32_t velocity_mdps)
+{
+    return (angle_mdeg < SUPERVISOR_ANGLE_CENTER_MDEG) ? -velocity_mdps
+                                                       : velocity_mdps;
+}
+
+/*
+ * Grenzbereich + Strom + keine Rueckbewegung. Liefert true, solange die Wippe
+ * an der Grenze "haengt"; eine aktive Rueckregelung nach innen liefert false.
+ */
+static bool limit_stall_condition(const sensor_data_t *data)
+{
+    int32_t current;
+
+    if ((data == NULL) || !data->angle_valid || !data->current_valid)
+    {
+        return false;
+    }
+
+    if ((data->angle_mdeg > (SUPERVISOR_MIN_ANGLE_MDEG + SUPERVISOR_LIMIT_ZONE_MDEG)) &&
+        (data->angle_mdeg < (SUPERVISOR_MAX_ANGLE_MDEG - SUPERVISOR_LIMIT_ZONE_MDEG)))
+    {
+        return false;
+    }
+
+    current = data->current_mA;
+    if (current < 0)
+    {
+        current = -current;
+    }
+    if (current < SUPERVISOR_LIMIT_CURRENT_MA)
+    {
+        return false;
+    }
+
+    /* Wippe bewegt sich zurueck Richtung Mitte -> aktive Rueckregelung. */
+    if (-outward_velocity_mdps(data->angle_mdeg, data->angle_velocity_mdps) >=
+        SUPERVISOR_LIMIT_RETURN_VELOCITY_MDPS)
+    {
+        return false;
+    }
+
+    return true;
+}
+
 static uint32_t evaluate_regular_events(const sensor_data_t *data)
 {
     uint32_t events = SUPERVISOR_EVENT_NONE;
@@ -75,16 +123,12 @@ static uint32_t evaluate_regular_events(const sensor_data_t *data)
 #endif
 
 #if SUPERVISOR_ANGLE_SOURCE == 0 || SUPERVISOR_ANGLE_SOURCE == 2
+    /* Nur Bewegung von der Grenze weg (nach aussen) ist ein Fehler. */
     if (data->angle_valid &&
+        (outward_velocity_mdps(data->angle_mdeg, data->angle_velocity_mdps) >
+         SUPERVISOR_MAX_ABS_VELOCITY_MDPS) &&
         ((data->angle_mdeg < SUPERVISOR_MIN_ANGLE_MDEG) ||
          (data->angle_mdeg > SUPERVISOR_MAX_ANGLE_MDEG)))
-    {
-        events |= SUPERVISOR_EVENT_ANGLE_OUT_OF_RANGE;
-    }
-
-    if (data->angle_valid &&
-        ((data->angle_velocity_mdps > SUPERVISOR_MAX_ABS_VELOCITY_MDPS) ||
-         (data->angle_velocity_mdps < -SUPERVISOR_MAX_ABS_VELOCITY_MDPS)))
     {
         events |= SUPERVISOR_EVENT_ANGLE_VELOCITY_TOO_HIGH;
     }
@@ -94,11 +138,6 @@ static uint32_t evaluate_regular_events(const sensor_data_t *data)
     if (!data->encoder1_valid)
     {
         events |= SUPERVISOR_EVENT_ANGLE_INVALID;
-    }
-    else if ((data->encoder1_position_mdeg < SUPERVISOR_MIN_ANGLE_MDEG) ||
-             (data->encoder1_position_mdeg > SUPERVISOR_MAX_ANGLE_MDEG))
-    {
-        events |= SUPERVISOR_EVENT_ANGLE_OUT_OF_RANGE;
     }
 #endif
 
@@ -172,6 +211,8 @@ void SUPERVISOR_CONTROLLER_INIT(supervisor_controller_t *inst)
     inst->current_active_events = SUPERVISOR_EVENT_NONE;
     inst->overcurrent_confirm_samples = 0U;
     inst->motion_confirm_samples = 0U;
+    inst->limit_stall_active = false;
+    inst->limit_stall_start_tick = 0U;
 }
 
 bool SUPERVISOR_CONTROLLER_UPDATE(supervisor_controller_t *inst,
@@ -184,8 +225,7 @@ bool SUPERVISOR_CONTROLLER_UPDATE(supervisor_controller_t *inst,
 
     uint32_t events = evaluate_regular_events(data);
     const uint32_t motion_events =
-        events & (SUPERVISOR_EVENT_ANGLE_OUT_OF_RANGE |
-                  SUPERVISOR_EVENT_ANGLE_VELOCITY_TOO_HIGH);
+        events & SUPERVISOR_EVENT_ANGLE_VELOCITY_TOO_HIGH;
 
     if (motion_events != SUPERVISOR_EVENT_NONE)
     {
@@ -201,8 +241,26 @@ bool SUPERVISOR_CONTROLLER_UPDATE(supervisor_controller_t *inst,
 
     if (inst->motion_confirm_samples < SUPERVISOR_MOTION_CONFIRM_SAMPLES)
     {
-        events &= ~(SUPERVISOR_EVENT_ANGLE_OUT_OF_RANGE |
-                    SUPERVISOR_EVENT_ANGLE_VELOCITY_TOO_HIGH);
+        events &= ~SUPERVISOR_EVENT_ANGLE_VELOCITY_TOO_HIGH;
+    }
+
+    if (limit_stall_condition(data))
+    {
+        const uint32_t now = HAL_GetTick();
+
+        if (!inst->limit_stall_active)
+        {
+            inst->limit_stall_active = true;
+            inst->limit_stall_start_tick = now;
+        }
+        else if ((now - inst->limit_stall_start_tick) >= SUPERVISOR_LIMIT_STALL_TIME_MS)
+        {
+            events |= SUPERVISOR_EVENT_LIMIT_STALL;
+        }
+    }
+    else
+    {
+        inst->limit_stall_active = false;
     }
 
     publish_events(inst, false, events);
@@ -270,6 +328,8 @@ bool SUPERVISOR_CONTROLLER_RESET(supervisor_controller_t *inst,
     inst->current_active_events = SUPERVISOR_EVENT_NONE;
     inst->overcurrent_confirm_samples = 0U;
     inst->motion_confirm_samples = 0U;
+    inst->limit_stall_active = false;
+    inst->limit_stall_start_tick = 0U;
     __set_PRIMASK(primask);
     return true;
 }

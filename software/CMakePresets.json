@@ -14,6 +14,13 @@
             }
         },
         {
+            "name": "nix-default",
+            "hidden": true,
+            "generator": "Ninja",
+            "binaryDir": "${sourceDir}/build/nix/${presetName}",
+            "toolchainFile": "${sourceDir}/cubeide-gcc.cmake"
+        },
+        {
             "name": "Debug",
             "inherits": "default",
             "cacheVariables": {
@@ -26,23 +33,7 @@
             "cacheVariables": {
                 "CMAKE_BUILD_TYPE": "Release"
             }
-        },
-        {
-            "name": "CurrentTest",
-            "inherits": "default",
-            "cacheVariables": {
-                "CMAKE_BUILD_TYPE": "Debug",
-                "MOTORCONTROLL2_CURRENT_CONTROLLER_TEST": "ON"
-            }
-        },
-        {
-            "name": "RenodeSim",
-            "inherits": "default",
-            "cacheVariables": {
-                "CMAKE_BUILD_TYPE": "Debug",
-                "MOTORCONTROLL2_RENODE_SIM_TEST": "ON"
-            }
-        }
+        }          
     ],
     "buildPresets": [
         {
@@ -52,14 +43,6 @@
         {
             "name": "Release",
             "configurePreset": "Release"
-        },
-        {
-            "name": "CurrentTest",
-            "configurePreset": "CurrentTest"
-        },
-        {
-            "name": "RenodeSim",
-            "configurePreset": "RenodeSim"
         }
     ]
 }

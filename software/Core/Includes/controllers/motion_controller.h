@@ -15,6 +15,10 @@ typedef struct
     int32_t position_setpoint_mdeg;
     int32_t speed_setpoint_mdps;
     int32_t current_setpoint_mA;
+    volatile int32_t position_error_mdeg;
+    volatile int32_t position_output_mdps;
+    volatile int32_t speed_error_mdps;
+    volatile int32_t speed_output_mA;
     bool position_setpoint_configured;
 } motion_controller_t;
 

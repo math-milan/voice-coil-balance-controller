@@ -3,7 +3,36 @@
 
 #include "stm32f1xx_hal.h"
 
+/*
+ * ---------------------------------------------------------------------
+ * Applikation  --  HIER ZUR COMPILE-ZEIT WAEHLEN
+ * ---------------------------------------------------------------------
+ * APP_MOTOR_CONTROLLER: Positionsregelung der Wippe (Kaskade).
+ * APP_STEP_RESPONSE:    Sprungantwort-Messungen fuer die Reglerauslegung,
+ *                       gesteuert ueber USART3 (siehe tools/step_response.py).
+ * Kann auch per Compiler-Option gesetzt werden, z.B. -DAPPLICATION=2.
+ */
+#define APP_MOTOR_CONTROLLER 1
+#define APP_STEP_RESPONSE    2
+
+#ifndef APPLICATION
+#define APPLICATION APP_MOTOR_CONTROLLER
+#endif
+
+#if APPLICATION == APP_MOTOR_CONTROLLER
 #include "application/motor_controller_application.h"
+typedef motor_controller_application_t application_t;
+#define APPLICATION_INIT   MOTOR_CONTROLLER_APPLICATION_INIT
+#define APPLICATION_UPDATE MOTOR_CONTROLLER_APPLICATION_UPDATE
+#elif APPLICATION == APP_STEP_RESPONSE
+#include "application/step_response_application.h"
+typedef step_response_application_t application_t;
+#define APPLICATION_INIT   STEP_RESPONSE_APPLICATION_INIT
+#define APPLICATION_UPDATE STEP_RESPONSE_APPLICATION_UPDATE
+#else
+#error "APPLICATION must be APP_MOTOR_CONTROLLER or APP_STEP_RESPONSE"
+#endif
+
 #include "common/error_handler.h"
 
 #include "hardware/led.h"
@@ -70,9 +99,9 @@ int main(void)
 
     LED_Init();
 
-    motor_controller_application_t app;
+    application_t app;
 
-    if (!MOTOR_CONTROLLER_APPLICATION_INIT(&app, &hi2c1))
+    if (!APPLICATION_INIT(&app, &hi2c1))
     {
         Error_Handler(ERROR_UNKNOWN);
         for (;;) {}
@@ -80,6 +109,6 @@ int main(void)
 
     while (1)
     {
-        MOTOR_CONTROLLER_APPLICATION_UPDATE(&app);
+        APPLICATION_UPDATE(&app);
     }
 }

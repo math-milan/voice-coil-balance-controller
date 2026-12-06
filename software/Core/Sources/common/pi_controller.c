@@ -153,8 +153,7 @@ int32_t pi_update(pi_ctrl_t *p, int32_t setpoint, int32_t measurement)
                      : pi_saturating_sub(acc, PI_ROUND);
     out = acc >> PI_GAIN_FRAC;
 
-    /* Anti-Windup: Integrator nur uebernehmen, wenn der Ausgang nicht
-     * in Richtung des Fehlers weiter gesättigt ist. */
+    /* Anti-Windup: Bei Sättigung in Richtung des Fehlers Integration stoppen. */
     if (out > p->out_max)
     {
         out = p->out_max;

@@ -151,4 +151,11 @@ sensor_data_t SENSOR_CONTROLLER_GET_DATA(sensor_controller_t *inst);
 /// @param current_mA Kalibrierter Strom in mA
 void SENSOR_CONTROLLER_SET_CURRENT(sensor_controller_t *inst, int32_t current_mA);
 
+/// @brief Rechnet einen (gemittelten) Rohwert des analogen Winkelgebers in
+///        den Wippenwinkel um, wie er in sensor_data_t::angle_mdeg erscheint
+///        (Kalibrierung, Nullpunkt, Uebersetzung; ohne Eingangsfilter).
+/// @param raw_x8 ADC-Rohwert Kanal A mal 8 (3 Nachkommabits durch Mittelung)
+/// @return Winkel [mdeg]
+int32_t SENSOR_CONTROLLER_ANGLE_RAW_X8_TO_MDEG(const sensor_controller_t *inst, int32_t raw_x8);
+
 #endif

@@ -7,7 +7,7 @@
 #include "hardware/pwm.h"
 #include "hardware/serial_telemetry.h"
 
-#define MOTION_INITIAL_POSITION_SETPOINT_MDEG 0
+#define MOTION_INITIAL_POSITION_SETPOINT_MDEG 46000
 #define SENSOR_STARTUP_TIMEOUT_MS 1000U
 
 static void motor_controller_update_uninitiated(motor_controller_application_t *inst);
@@ -38,10 +38,7 @@ static void motor_controller_disable(motor_controller_application_t *inst)
 
 static bool motor_controller_sensors_ready(const sensor_data_t *sensors)
 {
-    return sensors->angle_valid &&
-           sensors->encoder1_valid &&
-           sensors->current_valid &&
-           sensors->vbus_valid;
+    return sensors->angle_valid && sensors->encoder1_valid && sensors->current_valid && sensors->vbus_valid;
 }
 
 static void motor_controller_update_uninitiated(motor_controller_application_t *inst)
@@ -54,16 +51,10 @@ static void motor_controller_update_initiated(motor_controller_application_t *in
 {
     const sensor_data_t sensors = SENSOR_CONTROLLER_GET_DATA(&inst->sensor);
 
-    if (SUPERVISOR_CONTROLLER_IS_TRIPPED(&inst->supervisor))
+    if (CURRENT_CONTROLLER_IS_ZERO_CALIBRATION_COMPLETE(&inst->current) && motor_controller_sensors_ready(&sensors) && inst->sensor.data.angle_velocity_mdps == 0)
     {
-        motor_controller_disable(inst);
-        inst->state = CTR_ERROR;
-        return;
-    }
+        SUPERVISOR_CONTROLLER_RESET(&inst->supervisor, &inst->sensor.data);
 
-    if (CURRENT_CONTROLLER_IS_ZERO_CALIBRATION_COMPLETE(&inst->current) &&
-        motor_controller_sensors_ready(&sensors))
-    {
         inst->state = CTR_READY;
         return;
     }
@@ -78,15 +69,14 @@ static void motor_controller_update_initiated(motor_controller_application_t *in
 
 static void motor_controller_update_ready(motor_controller_application_t *inst)
 {
-    // inst->state = CTR_RUN;
+    inst->state = CTR_RUN;
 }
 
 static void motor_controller_update_run(motor_controller_application_t *inst)
 {
     const sensor_data_t sensors = SENSOR_CONTROLLER_GET_DATA(&inst->sensor);
 
-    if (SUPERVISOR_CONTROLLER_IS_TRIPPED(&inst->supervisor) ||
-        !motor_controller_sensors_ready(&sensors))
+    if (SUPERVISOR_CONTROLLER_IS_TRIPPED(&inst->supervisor) || !motor_controller_sensors_ready(&sensors))
     {
         motor_controller_disable(inst);
         inst->state = CTR_ERROR;
@@ -171,12 +161,6 @@ void MOTOR_CONTROLLER_APPLICATION_UPDATE(motor_controller_application_t *inst)
     SENSOR_CONTROLLER_UPDATE(&inst->sensor);
 
     SERIAL_TELEMETRY_UPDATE(&inst->sensor.data, &inst->motion, &inst->current);
-
-    if (SUPERVISOR_CONTROLLER_UPDATE(&inst->supervisor, &inst->sensor.data))
-    {
-        motor_controller_disable(inst);
-        inst->state = CTR_ERROR;
-    }
 
     if ((unsigned int)inst->state >= (sizeof(state_maschine_update_func) / sizeof(state_maschine_update_func[0])))
     {

@@ -233,3 +233,24 @@ void SENSOR_CONTROLLER_SET_CURRENT(sensor_controller_t *inst, int32_t current_mA
     inst->data.current_mA = current_mA;
     inst->data.current_valid = true;
 }
+
+int32_t SENSOR_CONTROLLER_ANGLE_RAW_X8_TO_MDEG(const sensor_controller_t *inst, int32_t raw_x8)
+{
+    const angle_sensor_t *a;
+    int64_t sensor_mdeg;
+
+    if (inst == NULL)
+    {
+        return 0;
+    }
+
+    a = &inst->motor.angle;
+    /* physical = raw * slope >> CAL_FRAC + offset, hier mit 3 zusaetzlichen
+     * Nachkommabits und 64 Bit, damit raw_x8 * slope nicht ueberlaeuft. */
+    sensor_mdeg = (((int64_t)raw_x8 * a->cal[0].slope) +
+                   ((int64_t)1 << (CAL_FRAC + 2U))) >> (CAL_FRAC + 3U);
+    sensor_mdeg += a->cal[0].offset;
+    sensor_mdeg -= a->zero_offset_mdeg;
+
+    return angle_sensor_to_rocker((int32_t)sensor_mdeg);
+}

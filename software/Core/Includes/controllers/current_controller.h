@@ -10,6 +10,9 @@
 
 #define OUTPUT_LIMIT 2000
 
+/* Abtastrate des Stromreglers (= PWM-Frequenz, ein Aufruf je Injected-ADC-Wandlung). */
+#define CURRENT_CONTROLLER_SAMPLE_RATE_HZ 10000U
+
 #include <stdint.h>
 #include <stdbool.h>
 
@@ -20,6 +23,19 @@
 #include "common/calibration.h"
 #include "controllers/sensor_controller.h"
 #include "controllers/supervisor_controller.h"
+
+/* Werte eines Regeltakts, an den optionalen Sample-Hook uebergeben. */
+typedef struct {
+	int32_t setpoint_mA;    /* in diesem Takt wirksamer Sollwert */
+	int32_t measured_mA;    /* gefilterter Strom (Regler-Istwert) */
+	int32_t raw_mA;         /* ungefilterter, kalibrierter Strom */
+	int32_t output;         /* Stellgroesse (Duty, +-OUTPUT_LIMIT, Bezug PWM_ARR) */
+	bool enabled;           /* Bruecke in diesem Takt aktiv */
+} current_controller_sample_t;
+
+/* Wird am Ende jedes Regeltakts aus dem ADC-ISR aufgerufen. Muss kurz sein. */
+typedef void (*current_controller_sample_hook_t)(void *context,
+                                                 const current_controller_sample_t *sample);
 
 typedef struct {
 
@@ -41,6 +57,14 @@ typedef struct {
 	/* Letzte Regler-Innengroessen (in der ISR mitschrieben, fuer Telemetrie). */
 	volatile int32_t last_output;   /* PI-Ausgang (= Stellgroesse) */
 	volatile int32_t last_error;    /* current_setpoint - gemessener Strom (mA) */
+
+	/* Offener Kreis: Stellgroesse direkt vorgeben (PI umgangen), z.B. fuer
+	 * Spannungssprung-Messungen. Ueberwachung bleibt aktiv. */
+	volatile bool open_loop;
+	volatile int32_t open_loop_duty;
+
+	current_controller_sample_hook_t sample_hook;
+	void *sample_hook_context;
 
 } current_controller_t;
 
@@ -66,6 +90,15 @@ void CURRENT_CONTROLLER_CALIBRATE_ZERO(current_controller_t *inst);
 
 /* Liefert true, wenn die laufende 0-A-Kalibrierung abgeschlossen ist. */
 bool CURRENT_CONTROLLER_IS_ZERO_CALIBRATION_COMPLETE(const current_controller_t *inst);
+
+/* RUNTIME-CONFIGURATION: Offenen Kreis ein-/ausschalten. duty wird auf
+ * +-OUTPUT_LIMIT begrenzt. Beim Ausschalten startet der PI stossfrei bei 0. */
+void CURRENT_CONTROLLER_SET_OPEN_LOOP(current_controller_t *inst, bool enable, int32_t duty);
+
+/* Registriert einen Hook (NULL zum Entfernen), der je Regeltakt im ISR laeuft. */
+void CURRENT_CONTROLLER_SET_SAMPLE_HOOK(current_controller_t *inst,
+                                        current_controller_sample_hook_t hook,
+                                        void *context);
 
 void CURRENT_CONTROLLER_PROCESS_SAMPLE(current_controller_t *inst, uint16_t raw_current);
 

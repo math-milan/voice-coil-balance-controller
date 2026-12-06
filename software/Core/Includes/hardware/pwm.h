@@ -10,6 +10,9 @@
 
 #include "stm32f1xx_hal.h"
 
+/* TIM1-Periode (Center-Aligned, 10 kHz): Duty-Werte beziehen sich auf PWM_ARR. */
+#define PWM_ARR               3600u
+
 // Initialisierungsfunktionen
 void MX_TIM1_Init(void);
 void Motor_PWM_Start(void);

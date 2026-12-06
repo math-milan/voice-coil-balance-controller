@@ -5,7 +5,6 @@
 #include <stm32f1xx_hal_tim.h>
 
 // Trigger-Positionen in TIM1-Ticks (1 Tick = 13,9 ns); ARR = 3600 = Spitze
-#define PWM_ARR               3600u
 #define ADC_SAMPLE_TICKS       333u  // 55,5 ADC-Takte = 4,625 µs
 #define ADC_LATENCY_TICKS       14u  // Schätzwert, per Edge-Scan kalibrieren
 #define SHUNT_LEAD_TICKS      (ADC_SAMPLE_TICKS + ADC_LATENCY_TICKS)

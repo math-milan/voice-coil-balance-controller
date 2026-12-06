@@ -14,9 +14,25 @@
 #define SUPERVISOR_OVERCURRENT_CONFIRM_SAMPLES 3
 #define SUPERVISOR_MOTION_CONFIRM_SAMPLES    2
 
-#define SUPERVISOR_MIN_ANGLE_MDEG           -15000
-#define SUPERVISOR_MAX_ANGLE_MDEG            20000
+#define SUPERVISOR_MIN_ANGLE_MDEG           25000
+#define SUPERVISOR_MAX_ANGLE_MDEG           60000
+/*
+ * Fehler 1: Ausserhalb [MIN, MAX] und Bewegung NACH AUSSEN schneller als
+ * dieser Wert -> sofortige Abschaltung. Rueckbewegung zum Bereich hin wird
+ * nicht bewertet, egal wie schnell.
+ */
 #define SUPERVISOR_MAX_ABS_VELOCITY_MDPS     50000
+
+/*
+ * Fehler 2: Wippe steht im Grenzbereich (naeher als LIMIT_ZONE an MIN/MAX oder
+ * ausserhalb), es fliesst mehr als LIMIT_CURRENT und sie bewegt sich nicht mit
+ * mindestens RETURN_VELOCITY nach innen -> nach LIMIT_STALL_TIME_MS Abschaltung.
+ * Eine aktive Rueckregelung (Bewegung nach innen) setzt den Timer zurueck.
+ */
+#define SUPERVISOR_LIMIT_ZONE_MDEG           3000
+#define SUPERVISOR_LIMIT_CURRENT_MA          300
+#define SUPERVISOR_LIMIT_RETURN_VELOCITY_MDPS 2000
+#define SUPERVISOR_LIMIT_STALL_TIME_MS       500
 
 /* 0: Winkelgeber, 1: Motor-Encoder, 2: beide Quellen */
 #define SUPERVISOR_ANGLE_SOURCE              0

@@ -1,0 +1,10 @@
+:name: lift_off
+:description: Abheben vom unteren Anschlag (Ruhelage 41.45 Grad) auf 46 Grad
+: Erwartung laut Arbeitspaket: Sollwert wird erreicht. Bekannter Befund
+: (docs/virtual-plant-renode.md): mit den aktuellen Reglerparametern hebt die
+: Wippe zu langsam ab, der Supervisor meldet LIMIT_STALL.
+: app: motor
+: expect: xfail
+
+emulation RunFor "4.0"
+runMacro $finish

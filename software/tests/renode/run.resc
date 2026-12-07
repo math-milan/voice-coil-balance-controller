@@ -1,0 +1,6 @@
+mach create
+machine LoadPlatformDescription @platforms/cpus/stm32f103.repl
+sysbus LoadELF $elf
+sysbus.usart1 CreateFileBackend $out true
+emulation RunFor "20"
+quit

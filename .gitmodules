@@ -1,6 +1,12 @@
-[submodule "software/Drivers/STM32CubeF1"]
-	path = software/Drivers/STM32CubeF1
-	url = https://github.com/STMicroelectronics/STM32CubeF1.git
 [submodule "hardware/KiCadLibary"]
 	path = hardware/KiCadLibary
 	url = https://github.com/math-milan/KiCadLibary
+[submodule "software/Core/ThirdParty/PCF8574-HD44780"]
+	path = software/Core/ThirdParty/PCF8574-HD44780
+	url = https://github.com/v0idv0id/PCF8574-HD44780-LCD.git
+[submodule "software/Drivers/stm32f1xx_hal_driver"]
+	path = software/Drivers/stm32f1xx_hal_driver
+	url = https://github.com/STMicroelectronics/stm32f1xx_hal_driver.git
+[submodule "software/Drivers/cmsis_device_f1"]
+	path = software/Drivers/cmsis_device_f1
+	url = https://github.com/STMicroelectronics/cmsis_device_f1.git

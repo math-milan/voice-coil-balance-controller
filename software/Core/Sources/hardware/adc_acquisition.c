@@ -41,7 +41,9 @@
 #include <stdint.h>
 #include "stm32f1xx_hal.h"
 #include "hardware/adc_acquisition.h"
+#include "hardware/gpio_pins.h"
 #include "common/error_handler.h"
+#include "common/adc_accumulator.h"
 
 /* TIM1 is defined in pwm.c. */
 extern TIM_HandleTypeDef htim1;
@@ -61,6 +63,10 @@ static void *current_context = NULL;
 volatile uint16_t adc_regular[4] = {0};
 volatile uint8_t adc_regular_ready = 0;
 
+/* Lueckenlose Erfassung: jede regulaere Wandlung wird in der ISR aufaddiert,
+ * der Sensor-Controller holt die Blocksummen alle 10 ms ab. */
+adc_accumulator_t adc_regular_acc;
+
 /* Last raw value of the injected PA7 conversion (shunt). Set in the ISR so the
  * injected channel can be observed independent of the registered callback. */
 volatile uint16_t adc_injected = 0;
@@ -68,6 +74,8 @@ volatile uint16_t adc_injected = 0;
 /* Counts injected conversions; a value of ~10000 after 1 s confirms the
  * TIM1_CC4 trigger runs at 10 kHz. */
 volatile uint32_t adc_injected_count = 0;
+volatile uint32_t adc_regular_sequence = 0;
+volatile uint32_t adc_regular_timestamp = 0;
 
 static void ADC_GPIO_Init(void);
 static void ADC_DMA_Init(void);
@@ -87,10 +95,11 @@ static void ADC_GPIO_Init(void)
 
     __HAL_RCC_GPIOA_CLK_ENABLE();
 
-    gpio.Pin  = GPIO_PIN_0 | GPIO_PIN_1 | GPIO_PIN_2 |
-                GPIO_PIN_3 | GPIO_PIN_7;
+    gpio.Pin  = GPIO_PIN_ADC_BUS_VOLTAGE | GPIO_PIN_ADC_PT1000 |
+                GPIO_PIN_ADC_ANALOG_A | GPIO_PIN_ADC_ANALOG_B |
+                GPIO_PIN_ADC_SHUNT;
     gpio.Mode = GPIO_MODE_ANALOG;
-    HAL_GPIO_Init(GPIOA, &gpio);
+    HAL_GPIO_Init(GPIO_PIN_ADC_BUS_VOLTAGE_PORT, &gpio);
 }
 
 static void ADC_DMA_Init(void)
@@ -177,6 +186,7 @@ void ADC_Acquisition_Init(void)
     /* ADC prescaler must be /6 for 12 MHz ADC clock at PCLK2=72 MHz. */
     __HAL_RCC_ADC_CONFIG(RCC_ADCPCLK2_DIV6);
 
+    ADC_ACC_INIT(&adc_regular_acc, adc_regular_sequence);
     ADC_DMA_Init();
     ADC1_Init_Custom();
 
@@ -233,6 +243,12 @@ void HAL_ADC_ConvCpltCallback(ADC_HandleTypeDef *hadc)
 {
     if (hadc->Instance == ADC1)
     {
+        const uint32_t now = DWT->CYCCNT;
+
+        /* Schlank halten (10 kHz): 4 Additionen, keine Division. */
+        ADC_ACC_PUSH(&adc_regular_acc, adc_regular, now);
+        adc_regular_timestamp = now;
+        adc_regular_sequence++;
         adc_regular_ready = 1;
     }
 }

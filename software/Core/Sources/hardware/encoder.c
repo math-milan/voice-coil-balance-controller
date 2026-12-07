@@ -10,6 +10,7 @@
  */
 
 #include "hardware/encoder.h"
+#include "hardware/gpio_pins.h"
 #include "common/error_handler.h"
 
 /*
@@ -27,9 +28,7 @@
 TIM_HandleTypeDef htim2;   /* Geber 1 */
 TIM_HandleTypeDef htim3;   /* Geber 2 */
 
-/* Z-Index-Eingang des Menue-Gebers (PB12). */
-#define ENCODER_INDEX_PIN        GPIO_PIN_12
-#define ENCODER_INDEX_PORT       GPIOB
+/* Z-Index-Eingang des Menue-Gebers. */
 #define ENCODER_INDEX_IRQn       EXTI15_10_IRQn
 
 static Encoder_IndexCallback_t index_callback = NULL;
@@ -136,10 +135,10 @@ void Encoder_Index_Init(Encoder_IndexCallback_t callback, void *context)
     __HAL_RCC_GPIOB_CLK_ENABLE();
 
     /* Eingang mit Pull-up (Open-Collector-Index) auf steigender Flanke. */
-    gpio.Pin  = ENCODER_INDEX_PIN;
+    gpio.Pin  = GPIO_PIN_MENU_INDEX;
     gpio.Mode = GPIO_MODE_IT_RISING;
     gpio.Pull = GPIO_PULLUP;
-    HAL_GPIO_Init(ENCODER_INDEX_PORT, &gpio);
+    HAL_GPIO_Init(GPIO_PIN_MENU_INDEX_PORT, &gpio);
 
     HAL_NVIC_SetPriority(ENCODER_INDEX_IRQn, 2, 0);
     HAL_NVIC_EnableIRQ(ENCODER_INDEX_IRQn);
@@ -150,9 +149,9 @@ void Encoder_Index_Init(Encoder_IndexCallback_t callback, void *context)
  */
 void EXTI15_10_IRQHandler(void)
 {
-    if (__HAL_GPIO_EXTI_GET_IT(ENCODER_INDEX_PIN) != RESET)
+    if (__HAL_GPIO_EXTI_GET_IT(GPIO_PIN_MENU_INDEX) != RESET)
     {
-        __HAL_GPIO_EXTI_CLEAR_IT(ENCODER_INDEX_PIN);
+        __HAL_GPIO_EXTI_CLEAR_IT(GPIO_PIN_MENU_INDEX);
 
         if (index_callback != NULL)
         {

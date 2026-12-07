@@ -13,38 +13,11 @@ project(${PROJECT_NAME} C ASM)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 set(CMAKE_EXECUTABLE_SUFFIX ".elf")
 
-option(MOTORCONTROLL2_CURRENT_CONTROLLER_TEST
-    "Build the standalone current-controller test entry point"
-    OFF
-)
-
-option(MOTORCONTROLL2_RENODE_SIM_TEST
-    "Build the Renode current-controller TCP simulation entry point"
-    OFF
-)
-
-if(MOTORCONTROLL2_CURRENT_CONTROLLER_TEST AND MOTORCONTROLL2_RENODE_SIM_TEST)
-    message(FATAL_ERROR "Select only one test firmware entry point")
-endif()
-
 # Sources belonging to the application. Recursive, because the modules live in
 # subfolders (common/, controllers/, hardware/, sensors/).
 file(GLOB_RECURSE APP_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_SOURCE_DIR}/Core/Sources/*.c"
 )
-
-# Keep exactly one firmware entry point in the target.
-list(FILTER APP_SOURCES EXCLUDE REGEX "/main\\.c$")
-list(FILTER APP_SOURCES EXCLUDE REGEX "/test_main\\.c$")
-list(FILTER APP_SOURCES EXCLUDE REGEX "/main_all_tests\\.c$")
-list(FILTER APP_SOURCES EXCLUDE REGEX "/renode_sim_main\\.c$")
-if(MOTORCONTROLL2_RENODE_SIM_TEST)
-    list(APPEND APP_SOURCES "${CMAKE_SOURCE_DIR}/Core/Sources/renode_sim_main.c")
-elseif(MOTORCONTROLL2_CURRENT_CONTROLLER_TEST)
-    list(APPEND APP_SOURCES "${CMAKE_SOURCE_DIR}/Core/Sources/test_main.c")
-else()
-    list(APPEND APP_SOURCES "${CMAKE_SOURCE_DIR}/Core/Sources/main.c")
-endif()
 
 file(GLOB SSD1306_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_SOURCE_DIR}/Core/ThirdParty/STM32F103-SSD1306/Lib/*.c"
@@ -54,7 +27,7 @@ file(GLOB SSD1306_SOURCES CONFIGURE_DEPENDS
 # which modules are enabled; compiling the driver sources makes their
 # implementations available to the linker.
 file(GLOB HAL_SOURCES CONFIGURE_DEPENDS
-    "${CMAKE_SOURCE_DIR}/Drivers/STM32F1xx_HAL_Driver/Src/*.c"
+    "${CMAKE_SOURCE_DIR}/Drivers/stm32f1xx_hal_driver/Src/*.c"
 )
 
 # The HAL ships *_template.c files (timebase and MSP). They are not part of the
@@ -67,7 +40,7 @@ set(PROJECT_SOURCES
     ${SSD1306_SOURCES}
     ${HAL_SOURCES}
     "${CMAKE_SOURCE_DIR}/Startup/startup_stm32f103c8tx.s"
-    "${CMAKE_SOURCE_DIR}/Drivers/CMSIS/Device/ST/STM32F1xx/Source/Templates/system_stm32f1xx.c"
+    "${CMAKE_SOURCE_DIR}/Drivers/cmsis_device_f1/Source/Templates/system_stm32f1xx.c"
 )
 
 add_executable(${PROJECT_NAME} ${PROJECT_SOURCES})
@@ -76,15 +49,16 @@ target_include_directories(${PROJECT_NAME} PRIVATE
     "${CMAKE_SOURCE_DIR}/Core/Includes"           # project headers (hardware/, common/, controllers/, sensors/)
     "${CMAKE_SOURCE_DIR}/Core/Includes/hardware"  # stm32f1xx_hal_conf.h (included flat by the HAL)
     "${CMAKE_SOURCE_DIR}/Core/ThirdParty/STM32F103-SSD1306/Lib"
-    "${CMAKE_SOURCE_DIR}/Drivers/STM32F1xx_HAL_Driver/Inc"
-    "${CMAKE_SOURCE_DIR}/Drivers/STM32F1xx_HAL_Driver/Inc/Legacy"
-    "${CMAKE_SOURCE_DIR}/Drivers/CMSIS/Device/ST/STM32F1xx/Include"
-    "${CMAKE_SOURCE_DIR}/Drivers/CMSIS/Include"
+    "${CMAKE_SOURCE_DIR}/Drivers/stm32f1xx_hal_driver/Inc"
+    "${CMAKE_SOURCE_DIR}/Drivers/stm32f1xx_hal_driver/Inc/Legacy"
+    "${CMAKE_SOURCE_DIR}/Drivers/cmsis_device_f1/Include"
+    "${CMAKE_SOURCE_DIR}/Drivers/CMSIS/Core/Include"
 )
 
 target_compile_definitions(${PROJECT_NAME} PRIVATE
     USE_HAL_DRIVER
     STM32F103xB
+    HSE_VALUE=12000000U
 )
 
 if(MOTORCONTROLL2_RENODE_SIM_TEST)

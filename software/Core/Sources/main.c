@@ -3,9 +3,39 @@
 
 #include "stm32f1xx_hal.h"
 
+/*
+ * ---------------------------------------------------------------------
+ * Applikation  --  HIER ZUR COMPILE-ZEIT WAEHLEN
+ * ---------------------------------------------------------------------
+ * APP_MOTOR_CONTROLLER: Positionsregelung der Wippe (Kaskade).
+ * APP_STEP_RESPONSE:    Sprungantwort-Messungen fuer die Reglerauslegung,
+ *                       gesteuert ueber USART3 (siehe tools/step_response.py).
+ * Kann auch per Compiler-Option gesetzt werden, z.B. -DAPPLICATION=2.
+ */
+#define APP_MOTOR_CONTROLLER 1
+#define APP_STEP_RESPONSE    2
+
+#ifndef APPLICATION
+#define APPLICATION APP_MOTOR_CONTROLLER
+#endif
+
+#if APPLICATION == APP_MOTOR_CONTROLLER
 #include "application/motor_controller_application.h"
+typedef motor_controller_application_t application_t;
+#define APPLICATION_INIT   MOTOR_CONTROLLER_APPLICATION_INIT
+#define APPLICATION_UPDATE MOTOR_CONTROLLER_APPLICATION_UPDATE
+#elif APPLICATION == APP_STEP_RESPONSE
+#include "application/step_response_application.h"
+typedef step_response_application_t application_t;
+#define APPLICATION_INIT   STEP_RESPONSE_APPLICATION_INIT
+#define APPLICATION_UPDATE STEP_RESPONSE_APPLICATION_UPDATE
+#else
+#error "APPLICATION must be APP_MOTOR_CONTROLLER or APP_STEP_RESPONSE"
+#endif
+
 #include "common/error_handler.h"
 
+#include "hardware/led.h"
 
 static void SystemClock_Config(void)
 {
@@ -15,18 +45,17 @@ static void SystemClock_Config(void)
     osc.OscillatorType = RCC_OSCILLATORTYPE_HSE;
     osc.HSEState = RCC_HSE_ON;
     osc.HSEPredivValue = RCC_HSE_PREDIV_DIV1;
-    osc.HSIState = RCC_HSI_ON;
     osc.PLL.PLLState = RCC_PLL_ON;
     osc.PLL.PLLSource = RCC_PLLSOURCE_HSE;
-    osc.PLL.PLLMUL = RCC_PLL_MUL9;
-    if (HAL_RCC_OscConfig(&osc) != HAL_OK)
+    osc.PLL.PLLMUL = RCC_PLL_MUL6;
+    HAL_StatusTypeDef result = HAL_RCC_OscConfig(&osc);
+    if (result != HAL_OK)
     {
         Error_Handler(ERROR_UNKNOWN);
         for (;;) {}
     }
-
-    clk.ClockType = RCC_CLOCKTYPE_HCLK | RCC_CLOCKTYPE_SYSCLK |
-                    RCC_CLOCKTYPE_PCLK1 | RCC_CLOCKTYPE_PCLK2;
+ 
+    clk.ClockType = RCC_CLOCKTYPE_HCLK | RCC_CLOCKTYPE_SYSCLK | RCC_CLOCKTYPE_PCLK1 | RCC_CLOCKTYPE_PCLK2;
     clk.SYSCLKSource = RCC_SYSCLKSOURCE_PLLCLK;
     clk.AHBCLKDivider = RCC_SYSCLK_DIV1;
     clk.APB1CLKDivider = RCC_HCLK_DIV2;
@@ -38,23 +67,48 @@ static void SystemClock_Config(void)
     }
 }
 
+static void I2C1_Init(I2C_HandleTypeDef *hi2c)
+{    
+    hi2c->Instance = I2C1;
+    hi2c->Init.ClockSpeed = 100000U;
+    hi2c->Init.DutyCycle = I2C_DUTYCYCLE_2;
+    hi2c->Init.OwnAddress1 = 0U;
+    hi2c->Init.AddressingMode = I2C_ADDRESSINGMODE_7BIT;
+    hi2c->Init.DualAddressMode = I2C_DUALADDRESS_DISABLE;
+    hi2c->Init.OwnAddress2 = 0U;
+    hi2c->Init.GeneralCallMode = I2C_GENERALCALL_DISABLE;
+    hi2c->Init.NoStretchMode = I2C_NOSTRETCH_DISABLE;
 
+    if (HAL_I2C_Init(hi2c) != HAL_OK)
+    {
+        Error_Handler(ERROR_I2C_INIT);
+        for (;;) {}
+    }
+}
 
 int main(void)
 {
-    HAL_Init();
+    if (HAL_Init() != HAL_OK)
+    {
+        Error_Handler(ERROR_UNKNOWN);
+    }
     SystemClock_Config();
 
-    I2C_HandleTypeDef hi2c1;
+    I2C_HandleTypeDef hi2c1 = {0};
+    I2C1_Init(&hi2c1);
 
-    hi2c1.Instance = I2C1;
+    LED_Init();
 
+    application_t app;
 
-    motor_controller_application_t app;
-
-    MOTOR_CONTROLLER_APPLICATION_INIT(&app, &hi2c1);
+    if (!APPLICATION_INIT(&app, &hi2c1))
+    {
+        Error_Handler(ERROR_UNKNOWN);
+        for (;;) {}
+    }
 
     while (1)
     {
+        APPLICATION_UPDATE(&app);
     }
 }

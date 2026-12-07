@@ -48,7 +48,7 @@ int32_t MENU_ENCODER_GET_STEPS(const menu_encoder_t *inst);
 /// @brief  Richtung der letzten Drehung: -1, 0, +1.
 int8_t MENU_ENCODER_GET_DIRECTION(const menu_encoder_t *inst);
 
-/// @brief  Setzt den Schrittzaehler auf 0.
+/// @brief  RUNTIME-CONFIGURATION: Setzt den Schrittzaehler auf 0.
 void MENU_ENCODER_SET_ZERO(menu_encoder_t *inst);
 
 #endif /* MENU_ENCODER_H_ */

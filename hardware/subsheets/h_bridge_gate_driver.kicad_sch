@@ -11029,7 +11029,7 @@
 				(justify left)
 			)
 		)
-		(property "Value" "390nF"
+		(property "Value" "20pF"
 			(at 52.07 138.4362 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -11279,7 +11279,7 @@
 				(justify left)
 			)
 		)
-		(property "Value" "390nF"
+		(property "Value" "20pF"
 			(at 158.75 139.7062 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -11451,7 +11451,7 @@
 				)
 			)
 		)
-		(property "Value" "10"
+		(property "Value" "2.2k"
 			(at 149.86 133.35 90)
 			(show_name no)
 			(do_not_autoplace no)
@@ -15046,7 +15046,7 @@
 				(justify left)
 			)
 		)
-		(property "Value" "390nF"
+		(property "Value" "20pF"
 			(at 64.77 138.4362 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -15706,7 +15706,7 @@
 				)
 			)
 		)
-		(property "Value" "10"
+		(property "Value" "2.2k"
 			(at 40.64 132.08 90)
 			(show_name no)
 			(do_not_autoplace no)
@@ -16501,7 +16501,7 @@
 				)
 			)
 		)
-		(property "Value" "10"
+		(property "Value" "2.2k"
 			(at 149.86 125.73 90)
 			(show_name no)
 			(do_not_autoplace no)
@@ -16582,7 +16582,7 @@
 				(justify left)
 			)
 		)
-		(property "Value" "390nF"
+		(property "Value" "20pF"
 			(at 170.18 139.7062 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -16674,7 +16674,7 @@
 				)
 			)
 		)
-		(property "Value" "10"
+		(property "Value" "2.2k"
 			(at 40.64 124.46 90)
 			(show_name no)
 			(do_not_autoplace no)

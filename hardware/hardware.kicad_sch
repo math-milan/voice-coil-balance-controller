@@ -2923,7 +2923,7 @@
 			)
 		)
 		(pin "G2_{L}" input
-			(at 78.74 67.31 0)
+			(at 78.74 69.85 0)
 			(uuid "e89a352e-8f0c-4356-bf46-dac7e7659d62")
 			(effects
 				(font
@@ -2933,7 +2933,7 @@
 			)
 		)
 		(pin "G2_{H}" input
-			(at 78.74 69.85 0)
+			(at 78.74 67.31 0)
 			(uuid "82e6faf4-a6b0-4703-8c6e-df50fa4181c9")
 			(effects
 				(font
@@ -2943,7 +2943,7 @@
 			)
 		)
 		(pin "G1_{L}" input
-			(at 78.74 72.39 0)
+			(at 78.74 74.93 0)
 			(uuid "3c09fe34-8988-41f7-b88c-8b5ee63896c2")
 			(effects
 				(font
@@ -2953,7 +2953,7 @@
 			)
 		)
 		(pin "G1_{H}" input
-			(at 78.74 74.93 0)
+			(at 78.74 72.39 0)
 			(uuid "5122ed81-2466-4864-a2e1-bbca82b3f87c")
 			(effects
 				(font

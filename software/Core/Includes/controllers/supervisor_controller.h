@@ -20,7 +20,12 @@ typedef enum
     SUPERVISOR_EVENT_MOSFET_TEMPERATURE_INVALID   = (1u << 6),
     SUPERVISOR_EVENT_MOSFET_OVERTEMPERATURE       = (1u << 7),
     SUPERVISOR_EVENT_PT1000_INVALID               = (1u << 8),
-    SUPERVISOR_EVENT_PT1000_OVERTEMPERATURE       = (1u << 9)
+    SUPERVISOR_EVENT_PT1000_OVERTEMPERATURE       = (1u << 9),
+    SUPERVISOR_EVENT_ANGLE_INVALID                = (1u << 10),
+    SUPERVISOR_EVENT_ANGLE_OUT_OF_RANGE           = (1u << 11),
+    SUPERVISOR_EVENT_ANGLE_VELOCITY_INVALID       = (1u << 12),
+    SUPERVISOR_EVENT_ANGLE_VELOCITY_TOO_HIGH      = (1u << 13),
+    SUPERVISOR_EVENT_LIMIT_STALL                  = (1u << 14)
 } supervisor_event_t;
 
 typedef struct
@@ -30,6 +35,14 @@ typedef struct
     volatile bool tripped;
     volatile uint32_t regular_active_events;
     volatile uint32_t current_active_events;
+    uint32_t overcurrent_confirm_samples;
+    uint32_t motion_confirm_samples;
+    bool limit_stall_active;
+    uint32_t limit_stall_start_tick;
+    int32_t limit_stall_start_angle_mdeg;
+    uint32_t limit_stall_current_sum_mA;
+    uint32_t limit_stall_samples;
+    volatile bool drive_active;
 } supervisor_controller_t;
 
 void SUPERVISOR_CONTROLLER_INIT(supervisor_controller_t *inst);
@@ -45,6 +58,10 @@ bool SUPERVISOR_CONTROLLER_UPDATE_CURRENT(supervisor_controller_t *inst,
 /* Clears the trip only when the current sensor snapshot has no active events. */
 bool SUPERVISOR_CONTROLLER_RESET(supervisor_controller_t *inst,
                                  const sensor_data_t *data);
+
+/* Antrieb (Stromregler/Bruecke) aktiv? Nur dann wird das Haengen am
+ * Anschlag bewertet; die passive Wippe in Ruhelage loest nichts aus. */
+void SUPERVISOR_CONTROLLER_SET_DRIVE_ACTIVE(supervisor_controller_t *inst, bool active);
 
 bool SUPERVISOR_CONTROLLER_IS_TRIPPED(const supervisor_controller_t *inst);
 uint32_t SUPERVISOR_CONTROLLER_GET_ACTIVE_EVENTS(const supervisor_controller_t *inst);

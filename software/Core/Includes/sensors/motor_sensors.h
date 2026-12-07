@@ -6,6 +6,7 @@
 
 #include "common/filter.h"
 #include "common/calibration.h"
+#include "sensors/sensor_filter_config.h"
 
 /*
  * Gemeinsames Sensor-Modul fuer die Motor-Inputs:
@@ -38,8 +39,15 @@ typedef struct
 
     bool valid;
 
-    int32_t last_angle_mdeg;    /* Letzter Winkel, Basis fuer die Winkelgeschwindigkeit */
-    bool    started;            /* Erste Messung dient nur als Referenz */
+    int32_t last_angle_mdeg;    /* Letzter (ungefilterter) Winkel inkl. Nullpunkt */
+    bool    started;            /* Erste Messung laedt die Filter vor */
+
+    /* Geschwindigkeit: Verlauf des nur blockgemittelten Winkels (ohne
+     * Nullpunkt, damit ein Nullsetzen keinen Sprung erzeugt) und PT1. */
+    int32_t  vel_hist_mdeg[SENSOR_FILTER_VEL_SPAN_MAX + 1U];
+    uint32_t vel_hist_dt_ms[SENSOR_FILTER_VEL_SPAN_MAX + 1U];
+    uint8_t  vel_hist_idx;      /* Index des neuesten Eintrags */
+    uint8_t  vel_hist_fill;     /* Anzahl gueltiger Differenzen (0..SPAN) */
 
     iir_filter_t input_filter[2];
     calibration_t cal[2];       /* Kanal A (bzw. analog) / Kanal B */
@@ -91,6 +99,13 @@ void MOTOR_SENSORS_UPDATE_ANGLE(motor_sensors_t *inst,
                                 uint16_t adc_b,
                                 uint32_t dt_ms);
 
+/// @brief  Wie MOTOR_SENSORS_UPDATE_ANGLE, aber mit Blockmitteln in 1/8 LSB
+///         (ADC_ACC_MEAN_FRAC = 3 Nachkommabits aus der Dezimierung).
+void MOTOR_SENSORS_UPDATE_ANGLE_X8(motor_sensors_t *inst,
+                                   int32_t adc_a_x8,
+                                   int32_t adc_b_x8,
+                                   uint32_t dt_ms);
+
 /// @brief  Aktualisiert den Motor-Encoder aus dem Rohzaehlerstand.
 /// @param inst
 /// @param raw_count  16-Bit-Rohzaehlerstand der Hardware (0..0xFFFF)
@@ -111,10 +126,10 @@ int32_t MOTOR_SENSORS_GET_POSITION(const motor_sensors_t *inst);
 /// @brief  Encoder-Drehzahl in Umdrehungen pro Minute.
 int32_t MOTOR_SENSORS_GET_RPM(const motor_sensors_t *inst);
 
-/// @brief  Setzt die aktuelle Winkelposition als neuen Nullpunkt (0 mdeg).
+/// @brief  RUNTIME-CONFIGURATION: Setzt die aktuelle Winkelposition als neuen Nullpunkt (0 mdeg).
 void MOTOR_SENSORS_SET_ANGLE_ZERO(motor_sensors_t *inst);
 
-/// @brief  Setzt die aktuelle Encoder-Position als neuen Nullpunkt (0 mdeg).
+/// @brief  RUNTIME-CONFIGURATION: Setzt die aktuelle Encoder-Position als neuen Nullpunkt (0 mdeg).
 void MOTOR_SENSORS_SET_ENCODER_ZERO(motor_sensors_t *inst);
 
 #endif /* MOTOR_SENSORS_H_ */

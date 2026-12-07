@@ -14,8 +14,10 @@
  */
 #include "controllers/can_controller.h"
 #include "common/error_handler.h"
+#include "hardware/can_transport.h"
 
 #include <string.h>
+
 
 /* ========================================================================== */
 /* 1. Helfer                                                                  */
@@ -61,16 +63,13 @@ static int16_t clamp_i16(int32_t v)
 static void can_controller_tx(can_controller_t *inst, uint32_t id,
                               const uint8_t *data, uint8_t dlc)
 {
-    Can_Frame_t frame;
+    transport_message_type_t type;
 
-    frame.id  = id;
-    frame.ide = CAN_ID_STD;
-    frame.rtr = CAN_RTR_DATA;
-    frame.dlc = dlc;
-    (void)memset(frame.data, 0, sizeof(frame.data));
-    (void)memcpy(frame.data, data, dlc);
-
-    if (Can_Send(&frame) == CAN_OK)
+    (void)id;
+    type = (id == CAN_ID_TELEM_STATUS)
+               ? TRANSPORT_MSG_STATUS
+               : TRANSPORT_MSG_TELEMETRY;
+    if (CAN_TRANSPORT_ENQUEUE(type, data, dlc))
     {
         inst->tx_count++;
     }
@@ -117,16 +116,18 @@ static void can_controller_send_loop(can_controller_t *inst, can_loop_id_t loop,
 static void can_controller_send_status(can_controller_t *inst)
 {
     uint8_t         d[5];
-    Can_BusStatus_t bus;
+    uint8_t fault;
+    uint8_t tx_errors;
+    uint8_t rx_errors;
+    uint8_t bus_error;
 
-    (void)memset(&bus, 0, sizeof(bus));
-    (void)Can_GetBusStatus(&bus);
+    CAN_TRANSPORT_GET_STATUS(&fault, &tx_errors, &rx_errors, &bus_error);
 
     d[0] = 0u;
-    d[1] = (uint8_t)Error_GetLast();
-    d[2] = bus.tx_error_counter;
-    d[3] = bus.rx_error_counter;
-    d[4] = (uint8_t)bus.bus_error;
+    d[1] = fault;
+    d[2] = tx_errors;
+    d[3] = rx_errors;
+    d[4] = bus_error;
 
     can_controller_tx(inst, CAN_ID_TELEM_STATUS, d, 5u);
 }
@@ -134,14 +135,11 @@ static void can_controller_send_status(can_controller_t *inst)
 /* ========================================================================== */
 /* 3. Oeffentliche API                                                        */
 /* ========================================================================== */
-Can_Status_t CAN_CONTROLLER_INIT(can_controller_t *inst, current_controller_t *current)
+bool CAN_CONTROLLER_INIT(can_controller_t *inst, current_controller_t *current)
 {
-    Can_Config_t       cfg = CAN_CONFIG_500K_DEFAULT;
-    Can_Status_t       status;
-
     if (inst == NULL)
     {
-        return CAN_ERR_PARAM;
+        return false;
     }
 
     (void)memset(inst, 0, sizeof(*inst));
@@ -149,21 +147,14 @@ Can_Status_t CAN_CONTROLLER_INIT(can_controller_t *inst, current_controller_t *c
     inst->telem_mask    = CAN_TELEM_ALL;
     inst->current       = current;
 
-    status = Can_Init(&cfg);
-    if (status != CAN_OK)
+    if (!CAN_TRANSPORT_INIT())
     {
-        return status;
-    }
-
-    status = Can_Start();
-    if (status != CAN_OK)
-    {
-        return status;
+        return false;
     }
 
     inst->last_tx_tick = HAL_GetTick();
 
-    return CAN_OK;
+    return true;
 }
 
 void CAN_CONTROLLER_SET_TELEMETRY(can_controller_t *inst, uint32_t rate_ms, uint32_t mask)
@@ -220,6 +211,16 @@ void CAN_CONTROLLER_SET_LOOP_STATE(can_controller_t *inst, can_loop_id_t loop,
 
     inst->loops[loop].output = output;
     inst->loops[loop].error  = error;
+}
+
+bool CAN_CONTROLLER_READ_MESSAGE(can_controller_t *inst,
+                                 transport_message_t *message)
+{
+    if (inst == NULL)
+    {
+        return false;
+    }
+    return CAN_TRANSPORT_READ_MESSAGE(message);
 }
 
 void CAN_CONTROLLER_UPDATE(can_controller_t *inst, sensor_controller_t *sensor)

@@ -62,3 +62,8 @@ Release/
 
 *.lck
 .history
+
+# Tools data folder
+data/
+mech_series/
+*.pyc

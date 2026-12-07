@@ -22460,12 +22460,12 @@
 	)
 	(hierarchical_label "G2_{H}"
 		(shape input)
-		(at 209.55 93.98 0)
+		(at 167.64 134.62 180)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify left)
+			(justify right)
 		)
 		(uuid "0e80a48d-51b2-4933-9a72-fc34ace6dfd2")
 	)
@@ -22559,12 +22559,12 @@
 	)
 	(hierarchical_label "G1_{H}"
 		(shape input)
-		(at 209.55 91.44 0)
+		(at 167.64 132.08 180)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify left)
+			(justify right)
 		)
 		(uuid "7d392824-8a27-48d4-a05c-0598dc78ab70")
 	)
@@ -22592,12 +22592,12 @@
 	)
 	(hierarchical_label "G1_{L}"
 		(shape input)
-		(at 167.64 132.08 180)
+		(at 209.55 91.44 0)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify right)
+			(justify left)
 		)
 		(uuid "97ef99b3-a550-417b-8b17-6a101425cb41")
 	)
@@ -22658,12 +22658,12 @@
 	)
 	(hierarchical_label "G2_{L}"
 		(shape input)
-		(at 167.64 134.62 180)
+		(at 209.55 93.98 0)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify right)
+			(justify left)
 		)
 		(uuid "ebd160bc-03a6-4e03-a186-2c5af4865124")
 	)

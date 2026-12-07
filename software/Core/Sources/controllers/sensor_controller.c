@@ -3,8 +3,10 @@
  *
  * Buendelt die Einzelsensoren (Winkelgeber, PT1000, VBUS, Motor-Encoder
  * und Menue-Geber) hinter einer gemeinsamen Schnittstelle.
- * SENSOR_CONTROLLER_UPDATE() uebernimmt fertige ADC-DMA-Werte und aktualisiert
- * die Sensoren sowie das gemeinsame sensor_data_t im Vordergrund.
+ * SENSOR_CONTROLLER_UPDATE() holt alle 10 ms die in der ADC-ISR aufaddierten
+ * Blocksummen ab (lueckenlose Erfassung, Dezimierung per Blockmittel) und
+ * aktualisiert die Sensoren sowie das gemeinsame sensor_data_t im Vordergrund.
+ * Filterkette: docs/sensor-filter-chain.md, Parameter: sensor_filter_config.h.
  */
 
 #include "controllers/sensor_controller.h"
@@ -114,15 +116,70 @@ bool SENSOR_CONTROLLER_INIT(sensor_controller_t *inst, I2C_HandleTypeDef *hi2c)
 
     inst->last_motion_tick = HAL_GetTick();
     inst->last_adc_sequence = adc_regular_sequence;
+    inst->last_adc_block_timestamp = 0U;
+    inst->adc_block_started = false;
+    ADC_ACC_INIT(&inst->raw_acc, 0U);
 
     /* TMP102: nur Handle anlegen, Konfiguration laeuft asynchron in UPDATE_SLOW. */
     return TMP_CONTROLLER_INIT(&inst->tmp, hi2c);
 }
 
+/* Stufe 2 (100 Hz): verarbeitet einen dezimierten Block (Blockmittel aller
+ * ADC-Samples seit dem letzten Motion-Sample). */
+static void process_block(sensor_controller_t *inst, const adc_acc_block_t *block,
+                          uint32_t now, uint32_t dt_ms)
+{
+    const int32_t a_x8 = ADC_ACC_MEAN_X8(block, ADC_REG_ANALOG_A);
+    const int32_t b_x8 = ADC_ACC_MEAN_X8(block, ADC_REG_ANALOG_B);
+    const int32_t round_x8 = (int32_t)1 << (ADC_ACC_MEAN_FRAC - 1U);
+    const uint16_t pt1000 = (uint16_t)((ADC_ACC_MEAN_X8(block, ADC_REG_PT1000) + round_x8) >>
+                                       ADC_ACC_MEAN_FRAC);
+    const uint16_t vbus = (uint16_t)((ADC_ACC_MEAN_X8(block, ADC_REG_BUS_VOLTAGE) + round_x8) >>
+                                     ADC_ACC_MEAN_FRAC);
+
+    inst->last_motion_tick = now;
+
+    /* Winkelgeber: Winkel und Winkelgeschwindigkeit aus den Blockmitteln. */
+    MOTOR_SENSORS_UPDATE_ANGLE_X8(&inst->motor, a_x8, b_x8, dt_ms);
+    inst->data.angle_mdeg = angle_sensor_to_rocker(
+        MOTOR_SENSORS_GET_ANGLE(&inst->motor));
+    inst->data.angle_velocity_mdps = angle_sensor_to_rocker(
+        MOTOR_SENSORS_GET_ANGLE_VELOCITY(&inst->motor));
+    inst->data.angle_valid         = true;
+
+    /* Motor-Encoder (TIM2): Position und Drehzahl. */
+    MOTOR_SENSORS_UPDATE_ENCODER(&inst->motor, Encoder_GetCount(&htim2), dt_ms);
+    inst->data.encoder1_position_mdeg = MOTOR_SENSORS_GET_POSITION(&inst->motor);
+    inst->data.encoder1_rpm           = MOTOR_SENSORS_GET_RPM(&inst->motor);
+    inst->data.encoder1_valid         = inst->motor.encoder.valid;
+    inst->data.motion_sample_sequence++;
+
+    PT1000_SENSOR_UPDATE(&inst->pt1000, pt1000);
+    inst->pt1000.valid = true;
+    inst->data.pt1000_temperature_cdeg = PT1000_SENSOR_GET_TEMPERATURE(&inst->pt1000);
+    inst->data.pt1000_valid = true;
+
+    VBUS_SENSOR_UPDATE(&inst->vbus, vbus);
+    inst->vbus.valid = true;
+    inst->data.vbus_mV = VBUS_SENSOR_GET_VOLTAGE(&inst->vbus);
+    inst->data.vbus_valid = true;
+}
+
+static void update_menu(sensor_controller_t *inst)
+{
+    /* Menue-Geber (TIM3): Schritte und Richtung. Der Z-Index laeuft ueber EXTI. */
+    MENU_ENCODER_UPDATE(&inst->menu, Encoder_GetCount(&htim3));
+    inst->data.menu_steps         = MENU_ENCODER_GET_STEPS(&inst->menu);
+    inst->data.menu_direction     = MENU_ENCODER_GET_DIRECTION(&inst->menu);
+    inst->data.menu_index_count   = inst->menu.index_count;
+    inst->data.menu_encoder_valid = inst->menu.valid;
+}
+
 void SENSOR_CONTROLLER_UPDATE(sensor_controller_t *inst)
 {
-    uint16_t samples[ADC_REG_COUNT];
-    uint32_t sequence;
+    adc_acc_block_t block;
+    uint32_t now;
+    uint32_t dt_ms;
 
     if (inst == NULL)
     {
@@ -130,73 +187,60 @@ void SENSOR_CONTROLLER_UPDATE(sensor_controller_t *inst)
     }
 
     inst->data.adc_sample_timestamp = adc_regular_timestamp;
-    sequence = adc_regular_sequence;
-    if (sequence == inst->last_adc_sequence)
-    {
-        return;
-    }
-
-    samples[ADC_REG_BUS_VOLTAGE] = adc_regular[ADC_REG_BUS_VOLTAGE];
-    samples[ADC_REG_PT1000] = adc_regular[ADC_REG_PT1000];
-    samples[ADC_REG_ANALOG_A] = adc_regular[ADC_REG_ANALOG_A];
-    samples[ADC_REG_ANALOG_B] = adc_regular[ADC_REG_ANALOG_B];
-    inst->data.adc_samples_missed += sequence - inst->last_adc_sequence - 1U;
-    inst->last_adc_sequence = sequence;
-    inst->data.adc_sample_sequence = sequence;
+    inst->data.adc_sample_sequence = adc_regular_sequence;
     adc_regular_ready = 0U;
 
-    SENSOR_CONTROLLER_UPDATE_RAW(inst, samples[ADC_REG_ANALOG_A], samples[ADC_REG_ANALOG_B], samples[ADC_REG_PT1000], samples[ADC_REG_BUS_VOLTAGE]);
+    now = HAL_GetTick();
+    dt_ms = now - inst->last_motion_tick;
+    if ((dt_ms >= MOTION_SENSOR_UPDATE_INTERVAL_MS) &&
+        ADC_ACC_TAKE(&adc_regular_acc, &block))
+    {
+        /* Verlust unabhaengig vom Sequenzzaehler pruefen: erwartete Anzahl
+         * aus dem DWT-Zeitabstand zum Vorgaengerblock. Der erste Block nach
+         * dem Start dient nur als Referenz. */
+        if (inst->adc_block_started)
+        {
+            inst->data.adc_samples_missed += ADC_ACC_MISSED(inst->last_adc_block_timestamp,
+                                                            &block,
+                                                            ADC_REGULAR_CYCLES_PER_SAMPLE);
+        }
+        inst->adc_block_started = true;
+        inst->last_adc_block_timestamp = block.last_timestamp;
+        inst->last_adc_sequence = block.last_sequence;
+
+        process_block(inst, &block, now, dt_ms);
+    }
+
+    update_menu(inst);
 }
 
 void SENSOR_CONTROLLER_UPDATE_RAW(sensor_controller_t *inst, uint16_t adc_angle_a, uint16_t adc_angle_b, uint16_t adc_pt1000, uint16_t adc_vbus)
 {
+    uint16_t samples[ADC_REG_COUNT];
+    adc_acc_block_t block;
+    uint32_t now;
+    uint32_t dt_ms;
+
     if (inst == NULL)
     {
         return;
     }
 
-    uint32_t now = HAL_GetTick();
-    uint32_t dt_ms;
+    /* Gleiche Kette wie im Betrieb: Einzelwerte aufaddieren, alle 10 ms dezimieren. */
+    samples[ADC_REG_BUS_VOLTAGE] = adc_vbus;
+    samples[ADC_REG_PT1000]      = adc_pt1000;
+    samples[ADC_REG_ANALOG_A]    = adc_angle_a;
+    samples[ADC_REG_ANALOG_B]    = adc_angle_b;
+    ADC_ACC_PUSH(&inst->raw_acc, samples, 0U);
 
-    /* Encoder and motion-control samples share a 10 ms time base. */
+    now = HAL_GetTick();
     dt_ms = now - inst->last_motion_tick;
-    if (dt_ms >= MOTION_SENSOR_UPDATE_INTERVAL_MS)
+    if ((dt_ms >= MOTION_SENSOR_UPDATE_INTERVAL_MS) && ADC_ACC_TAKE(&inst->raw_acc, &block))
     {
-        inst->last_motion_tick = now;
-
-        /* Winkelgeber: Winkel und Winkelgeschwindigkeit aus den ADC-Rohwerten. */
-        MOTOR_SENSORS_UPDATE_ANGLE(&inst->motor, adc_angle_a, adc_angle_b, dt_ms);
-        inst->data.angle_mdeg = angle_sensor_to_rocker(
-            MOTOR_SENSORS_GET_ANGLE(&inst->motor));
-        inst->data.angle_velocity_mdps = angle_sensor_to_rocker(
-            MOTOR_SENSORS_GET_ANGLE_VELOCITY(&inst->motor));
-        inst->data.angle_valid         = true;
-
-        /* Motor-Encoder (TIM2): Position und Drehzahl. */
-        MOTOR_SENSORS_UPDATE_ENCODER(&inst->motor, Encoder_GetCount(&htim2), dt_ms);
-        inst->data.encoder1_position_mdeg = MOTOR_SENSORS_GET_POSITION(&inst->motor);
-        inst->data.encoder1_rpm           = MOTOR_SENSORS_GET_RPM(&inst->motor);
-        inst->data.encoder1_valid         = inst->motor.encoder.valid;
-        inst->data.motion_sample_sequence++;
+        process_block(inst, &block, now, dt_ms);
     }
 
-    /* Menue-Geber (TIM3): Schritte und Richtung. Der Z-Index laeuft ueber EXTI. */
-    MENU_ENCODER_UPDATE(&inst->menu, Encoder_GetCount(&htim3));
-    inst->data.menu_steps         = MENU_ENCODER_GET_STEPS(&inst->menu);
-    inst->data.menu_direction     = MENU_ENCODER_GET_DIRECTION(&inst->menu);
-    inst->data.menu_index_count   = inst->menu.index_count;
-    inst->data.menu_encoder_valid = inst->menu.valid;
-
-    PT1000_SENSOR_UPDATE(&inst->pt1000, adc_pt1000);
-    inst->pt1000.valid = true;
-    inst->data.pt1000_temperature_cdeg = PT1000_SENSOR_GET_TEMPERATURE(&inst->pt1000);
-    inst->data.pt1000_valid = true;
-
-    VBUS_SENSOR_UPDATE(&inst->vbus, adc_vbus);
-    inst->vbus.valid = true;
-    inst->data.vbus_mV = VBUS_SENSOR_GET_VOLTAGE(&inst->vbus);
-    inst->data.vbus_valid = true;
-
+    update_menu(inst);
 }
 
 sensor_data_t SENSOR_CONTROLLER_GET_DATA(sensor_controller_t *inst)

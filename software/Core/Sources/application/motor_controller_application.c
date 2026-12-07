@@ -160,7 +160,7 @@ static void motor_controller_update_initiated(motor_controller_application_t *in
     {
         motor_controller_disable(inst);
         inst->state = CTR_ERROR;
-        Error_Handler(ERROR_UNKNOWN);
+        Error_Handler(ERROR_INIT_TIME_OUT);
     }
 }
 

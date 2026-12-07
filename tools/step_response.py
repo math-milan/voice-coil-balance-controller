@@ -1,21 +1,21 @@
-"""Sprungantwort-Messung am STM32 ausloesen, mitschneiden und speichern.
+"""Sprungantwort-Messung vom STM32 mitschneiden, speichern und plotten.
 
-Die Firmware (Core/Sources/application/step_response.c) erzeugt den Sprung im
-10-kHz-Takt des Stromreglers, puffert die Daten im RAM und gibt sie nach der
-Messung als Block zwischen "#STEP_BEGIN" und "#STEP_END" ueber USART3 aus.
+Der Versuch (Typ, Grundwert, Sprung, Abtastung) wird zur Compile-Zeit in
+software/Core/Includes/application/step_response_config.h festgelegt. Die
+Firmware startet ihn nach dem Anlauf selbst (optional periodisch wiederholt)
+und gibt die Daten als Block zwischen "#STEP_BEGIN" und "#STEP_END" aus.
+Dieses Skript sendet nichts, es hoert nur zu und speichert jeden
+vollstaendigen Block.
 
 Beispiele:
-    # Spannungssprung offen (Duty 0 -> 300 von 3600), 10 kHz, 150 ms
-    python step_response.py --port COM5 VOLT 0 300
+    # Naechste Messung mitschneiden (ggf. STM32 resetten)
+    python step_response.py --port COM9
 
-    # Stromregelkreis: Sollwertsprung 0 -> 200 mA
-    python step_response.py --port COM5 CUR 0 200
-
-    # Mechanik: 100 mA halten (1 s einschwingen), dann +80 mA, 500 Hz, 3 s
-    python step_response.py --port COM5 MECH 100 80 --decim 20 --settle-ms 1000
+    # Drei Messungen hintereinander, ohne Plot
+    python step_response.py --port COM9 --count 3 --no-plot
 
     # Vorhandene Datei nur anzeigen
-    python step_response.py --plot-only step_MECH_20261206-120000.csv
+    python step_response.py --plot-only step_VOLT_20261206-120000.csv
 """
 
 import argparse
@@ -24,23 +24,7 @@ import sys
 import time
 
 BAUD_RATE = 115200
-DEFAULT_TIMEOUT_S = 60.0
-
-
-def build_command(args):
-    parts = ["STEP", args.type, str(args.base), str(args.step)]
-    optional = [args.decim, args.pre, args.samples, args.settle_ms]
-    # Optionale Parameter sind positionsabhaengig: bis zum letzten gesetzten
-    # Wert auffuellen, fehlende mit den Firmware-Standards.
-    defaults = {
-        "VOLT": [1, 100, 1500, 100],
-        "CUR": [1, 100, 1500, 100],
-        "MECH": [20, 100, 1500, 1000],
-    }[args.type]
-    last = max((i for i, v in enumerate(optional) if v is not None), default=-1)
-    for i in range(last + 1):
-        parts.append(str(optional[i] if optional[i] is not None else defaults[i]))
-    return " ".join(parts)
+DEFAULT_TIMEOUT_S = 120.0
 
 
 class StepBlockParser:
@@ -87,41 +71,31 @@ class StepBlockParser:
         return ("step", None)
 
 
-def capture(port_name, command, timeout_s):
-    import serial
-
-    from transport_frames import MSG_STEP_RESPONSE, LineReader
+def capture(connection, reader, timeout_s):
+    """Wartet auf den naechsten vollstaendigen Messblock."""
+    from transport_frames import MSG_STEP_RESPONSE
 
     parser = StepBlockParser()
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        for msg_type, line in reader.read_lines():
+            # Zyklische Telemetrie (Typ 1) gehoert nicht zur Messung.
+            if msg_type != MSG_STEP_RESPONSE:
+                continue
+            line = line.strip()
 
-    with serial.Serial(port_name, BAUD_RATE, timeout=0.05) as connection:
-        reader = LineReader(connection)
-        connection.reset_input_buffer()
-        connection.write(b"\r\n")
-        connection.write((command + "\r\n").encode("ascii"))
-        print(f"> {command}")
+            result = parser.feed(line)
+            if result is None:
+                # Statusmeldungen der Firmware (#OK READY, #AUTO, #OK STEP, #ERR ...)
+                if line.startswith("#"):
+                    print(line)
+                continue
+            if result[0] == "block":
+                return result[1]
+            if len(parser.rows) and len(parser.rows) % 200 == 0:
+                print(f"{len(parser.rows)} Samples", end="\r")
 
-        deadline = time.monotonic() + timeout_s
-        while time.monotonic() < deadline:
-            for msg_type, line in reader.read_lines():
-                # Zyklische Telemetrie (Typ 1) gehoert nicht zur Messung.
-                if msg_type != MSG_STEP_RESPONSE:
-                    continue
-                line = line.strip()
-
-                result = parser.feed(line)
-                if result is None:
-                    if line.startswith("#OK STEP") or line.startswith("#ERR"):
-                        print(line)
-                        if line.startswith("#ERR"):
-                            raise RuntimeError(line)
-                    continue
-                if result[0] == "block":
-                    return result[1]
-                if len(parser.rows) and len(parser.rows) % 200 == 0:
-                    print(f"{len(parser.rows)} Samples", end="\r")
-
-    raise TimeoutError("Keine vollstaendige Antwort (#STEP_END) innerhalb des Timeouts")
+    raise TimeoutError("Kein vollstaendiger Messblock (#STEP_END) innerhalb des Timeouts")
 
 
 def save(path, meta, header, rows):
@@ -220,18 +194,14 @@ def plot(meta, header, rows, title):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Sprungantwort-Messung am STM32")
-    parser.add_argument("type", nargs="?", choices=["VOLT", "CUR", "MECH"],
-                        help="VOLT: Duty-Sprung offen, CUR: Stromsollwert, MECH: Strom -> Winkel")
-    parser.add_argument("base", nargs="?", type=int, help="Grundwert (Duty bzw. mA)")
-    parser.add_argument("step", nargs="?", type=int, help="Sprunghoehe (Duty bzw. mA)")
-    parser.add_argument("--port", help="Serieller Port, z. B. COM5")
-    parser.add_argument("--decim", type=int, help="Regeltakte je Sample (1 = 10 kHz)")
-    parser.add_argument("--pre", type=int, help="Samples vor dem Sprung")
-    parser.add_argument("--samples", type=int, help="Samples insgesamt (max. 1500)")
-    parser.add_argument("--settle-ms", type=int, help="Einschwingzeit auf base vor der Aufzeichnung")
-    parser.add_argument("--output", help="CSV-Datei (Standard: step_<TYP>_<Zeit>.csv)")
-    parser.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT_S)
+    parser = argparse.ArgumentParser(
+        description="Sprungantwort vom STM32 mitschneiden (Versuch in step_response_config.h)")
+    parser.add_argument("--port", help="Serieller Port, z. B. COM9")
+    parser.add_argument("--count", type=int, default=1, help="Anzahl Messbloecke (Standard 1)")
+    parser.add_argument("--output", help="CSV-Datei (Standard: step_<TYP>_b<base>_s<step>_<Zeit>.csv; "
+                                         "bei --count > 1 wird _<n> angehaengt)")
+    parser.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT_S,
+                        help="Wartezeit je Messblock in s")
     parser.add_argument("--no-plot", action="store_true", help="Kein Plot nach der Messung")
     parser.add_argument("--plot-only", metavar="CSV", help="Gespeicherte Messung anzeigen")
     args = parser.parse_args()
@@ -242,20 +212,36 @@ def main():
         plot(meta, header, rows, args.plot_only)
         return 0
 
-    if args.type is None or args.base is None or args.step is None or not args.port:
-        parser.error("TYPE, BASE, STEP und --port sind fuer eine Messung erforderlich")
+    if not args.port:
+        parser.error("--port ist fuer eine Messung erforderlich")
 
-    command = build_command(args)
-    meta, header, rows = capture(args.port, command, args.timeout)
-    output = args.output or time.strftime(f"step_{args.type}_%Y%m%d-%H%M%S.csv")
-    meta["command"] = command
-    save(output, meta, header, rows)
-    print(f"\nGespeichert: {output} ({len(rows)} Samples)")
-    summarize(meta, header, rows)
+    import serial
+
+    from transport_frames import LineReader
+
+    results = []
+    with serial.Serial(args.port, BAUD_RATE, timeout=0.05) as connection:
+        reader = LineReader(connection)
+        connection.reset_input_buffer()
+        print(f"Warte auf Messblock auf {args.port} (Strg+C zum Abbrechen) ...")
+        for n in range(1, args.count + 1):
+            meta, header, rows = capture(connection, reader, args.timeout)
+            if args.output:
+                output = args.output if args.count == 1 else \
+                    args.output.replace(".csv", "") + f"_{n}.csv"
+            else:
+                output = time.strftime(
+                    f"step_{meta.get('type', 'X')}_b{meta.get('base', '')}_s{meta.get('step', '')}"
+                    "_%Y%m%d-%H%M%S.csv")
+            save(output, meta, header, rows)
+            print(f"\nGespeichert: {output} ({len(rows)} Samples)")
+            summarize(meta, header, rows)
+            results.append((output, meta, header, rows))
 
     if not args.no_plot:
         try:
-            plot(meta, header, rows, output)
+            for output, meta, header, rows in results:
+                plot(meta, header, rows, output)
         except ImportError:
             print("matplotlib nicht installiert, Plot uebersprungen")
     return 0

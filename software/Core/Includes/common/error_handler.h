@@ -27,7 +27,8 @@ typedef enum
     ERROR_UART_INIT,
     ERROR_UART_COMMUNICATION,
 
-    ERROR_UNKNOWN
+    ERROR_UNKNOWN,
+    ERROR_INIT_TIME_OUT
 
 } error_code_t;
 

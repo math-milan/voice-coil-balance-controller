@@ -4,20 +4,17 @@
 /* Vollwinkel in Milligrad (fuer Winkel-Wrap und Encoder-Umrechnung). */
 #define ANGLE_MDEG_PER_REV  360000
 
-#define FILTER_ORDER        1
-
-
-
-#define IIR_ONE       (1 << IIR_COEF_FRAC)   /* 1.0 in Q14 */
-
-static const int32_t input_filter_b[FILTER_ORDER + 1] = {
-    (int32_t)(0.0730 * IIR_ONE + 0.5),
-    (int32_t)(0.0730 * IIR_ONE + 0.5)
+/* Winkel-Tiefpass, Koeffizienten zentral in sensors/sensor_filter_config.h. */
+static const int32_t input_filter_b[SENSOR_FILTER_ANGLE_ORDER + 1U] = {
+    SENSOR_FILTER_ANGLE_B0,
+    SENSOR_FILTER_ANGLE_B1,
+    SENSOR_FILTER_ANGLE_B2
 };
 
-static const int32_t input_filter_a[FILTER_ORDER + 1] = {
-    IIR_ONE,
-    (int32_t)(-0.8541 * IIR_ONE - 0.5)
+static const int32_t input_filter_a[SENSOR_FILTER_ANGLE_ORDER + 1U] = {
+    (1 << IIR_COEF_FRAC),
+    SENSOR_FILTER_ANGLE_A1,
+    SENSOR_FILTER_ANGLE_A2
 };
 
 /* Normalisiert eine Winkeldifferenz auf [-180000, 180000) mdeg, damit der
@@ -35,29 +32,75 @@ static int32_t wrap_mdeg(int32_t delta)
     return delta;
 }
 
-/* Rohwerte -> Winkel (mdeg, Nullpunkt bereits abgezogen). */
-static void angle_from_adc(angle_sensor_t *a, uint16_t adc_a, uint16_t adc_b)
+/* Kalibrierung fuer Rohwerte mit 3 Nachkommabits (Blockmittel * 8). */
+static int32_t cal_x8_to_physical(const calibration_t *cal, int32_t raw_x8)
+{
+    int64_t physical;
+
+    if (!cal->valid)
+    {
+        return 0;
+    }
+
+    physical = (((int64_t)raw_x8 * cal->slope) + ((int64_t)1 << (CAL_FRAC + 2U))) >>
+               (CAL_FRAC + 3U);
+    return (int32_t)physical + cal->offset;
+}
+
+/* Rohwerte (x8) -> Winkel in mdeg ohne Nullpunktkorrektur. */
+static int32_t angle_from_raw_x8(const angle_sensor_t *a, int32_t raw_a_x8, int32_t raw_b_x8)
 {
     if (a->type == ANGLE_SENSOR_ANALOG)
     {
-        int32_t filtered = iir_update(&a->input_filter[0], adc_a);
-        int32_t angle    = CALIBRATION_RAW_TO_PHYSICAL(&a->cal[0], filtered);
-
-        a->angle_mdeg = angle - a->zero_offset_mdeg;
+        return cal_x8_to_physical(&a->cal[0], raw_a_x8);
     }
     else /* ANGLE_SENSOR_SINCOS */
     {
-        int32_t sin_raw = iir_update(&a->input_filter[0], adc_a);
-        int32_t cos_raw = iir_update(&a->input_filter[1], adc_b);
+        int32_t sin_value = cal_x8_to_physical(&a->cal[0], raw_a_x8);
+        int32_t cos_value = cal_x8_to_physical(&a->cal[1], raw_b_x8);
 
-        int32_t sin_value = CALIBRATION_RAW_TO_PHYSICAL(&a->cal[0], sin_raw);
-        int32_t cos_value = CALIBRATION_RAW_TO_PHYSICAL(&a->cal[1], cos_raw);
-
-        int32_t angle = (int32_t)(atan2((double)sin_value, (double)cos_value) *
-                                  (180000.0 / M_PI));
-
-        a->angle_mdeg = angle - a->zero_offset_mdeg;
+        return (int32_t)(atan2((double)sin_value, (double)cos_value) * (180000.0 / M_PI));
     }
+}
+
+/* Geschwindigkeit: Mehrfachdifferenz ueber SPAN Samples, danach PT1. */
+static void velocity_update(angle_sensor_t *a, int32_t raw_angle_mdeg, uint32_t dt_ms)
+{
+    const uint8_t n = (uint8_t)(SENSOR_FILTER_VEL_SPAN_MAX + 1U);
+    uint8_t idx = (uint8_t)((a->vel_hist_idx + 1U) % n);
+    uint8_t span;
+    uint8_t oldest;
+    uint8_t i;
+    uint32_t sum_dt = 0U;
+    int32_t delta;
+    int32_t v_raw;
+    int64_t step;
+
+    a->vel_hist_mdeg[idx]  = raw_angle_mdeg;
+    a->vel_hist_dt_ms[idx] = dt_ms;
+    a->vel_hist_idx        = idx;
+    if (a->vel_hist_fill < SENSOR_FILTER_VEL_SPAN)
+    {
+        a->vel_hist_fill++;
+    }
+    span = a->vel_hist_fill;
+
+    oldest = (uint8_t)((idx + n - span) % n);
+    for (i = 0U; i < span; i++)
+    {
+        sum_dt += a->vel_hist_dt_ms[(uint8_t)((idx + n - i) % n)];
+    }
+    if (sum_dt == 0U)
+    {
+        return;
+    }
+
+    delta = wrap_mdeg(raw_angle_mdeg - a->vel_hist_mdeg[oldest]);
+    v_raw = (int32_t)(((int64_t)delta * 1000) / (int64_t)sum_dt);
+
+    step = ((int64_t)v_raw - a->velocity_mdps) * SENSOR_FILTER_VEL_PT1_ALPHA_Q14;
+    step += (step >= 0) ? ((int64_t)1 << (IIR_COEF_FRAC - 1U)) : -((int64_t)1 << (IIR_COEF_FRAC - 1U));
+    a->velocity_mdps += (int32_t)(step / ((int64_t)1 << IIR_COEF_FRAC));
 }
 
 
@@ -75,6 +118,8 @@ void MOTOR_SENSORS_INIT(motor_sensors_t *inst,
     a->valid            = false;
     a->last_angle_mdeg  = 0;
     a->started          = false;
+    a->vel_hist_idx     = 0U;
+    a->vel_hist_fill    = 0U;
 
     if (angle_type == ANGLE_SENSOR_SINCOS)
     {
@@ -89,7 +134,7 @@ void MOTOR_SENSORS_INIT(motor_sensors_t *inst,
 
     for (int i = 0; i < 2; i++)
     {
-        iir_init(&a->input_filter[i], FILTER_ORDER, input_filter_b, input_filter_a);
+        iir_init(&a->input_filter[i], SENSOR_FILTER_ANGLE_ORDER, input_filter_b, input_filter_a);
     }
 
     e->counts_per_rev  = counts_per_rev;
@@ -106,23 +151,49 @@ void MOTOR_SENSORS_UPDATE_ANGLE(motor_sensors_t *inst,
                                 uint16_t adc_b,
                                 uint32_t dt_ms)
 {
-    angle_sensor_t *a = &inst->angle;
-    int32_t delta;
+    MOTOR_SENSORS_UPDATE_ANGLE_X8(inst, (int32_t)adc_a * 8, (int32_t)adc_b * 8, dt_ms);
+}
 
-    angle_from_adc(a, adc_a, adc_b);
+void MOTOR_SENSORS_UPDATE_ANGLE_X8(motor_sensors_t *inst,
+                                   int32_t adc_a_x8,
+                                   int32_t adc_b_x8,
+                                   uint32_t dt_ms)
+{
+    angle_sensor_t *a = &inst->angle;
+    const int32_t raw_angle = angle_from_raw_x8(a, adc_a_x8, adc_b_x8);
+    int32_t filt_a;
+    int32_t filt_b;
+    uint8_t i;
+
+    if (!a->started)
+    {
+        /* Vorladen mit dem ersten Messwert: kein Einschwingen von 0 her. */
+        iir_reset(&a->input_filter[0], adc_a_x8);
+        iir_reset(&a->input_filter[1], adc_b_x8);
+        for (i = 0U; i <= SENSOR_FILTER_VEL_SPAN_MAX; i++)
+        {
+            a->vel_hist_mdeg[i]  = raw_angle;
+            a->vel_hist_dt_ms[i] = 0U;
+        }
+        a->vel_hist_idx  = 0U;
+        a->vel_hist_fill = 0U;
+        a->velocity_mdps = 0;
+    }
+
+    filt_a = iir_update(&a->input_filter[0], adc_a_x8);
+    filt_b = (a->type == ANGLE_SENSOR_SINCOS) ? iir_update(&a->input_filter[1], adc_b_x8) : 0;
+    a->angle_mdeg = angle_from_raw_x8(a, filt_a, filt_b) - a->zero_offset_mdeg;
     a->valid = true;
 
-    if ((!a->started) || (dt_ms == 0))
+    if ((!a->started) || (dt_ms == 0U))
     {
         a->started         = true;
-        a->last_angle_mdeg = a->angle_mdeg;
-        a->velocity_mdps   = 0;
+        a->last_angle_mdeg = raw_angle;
         return;
     }
 
-    delta              = wrap_mdeg(a->angle_mdeg - a->last_angle_mdeg);
-    a->last_angle_mdeg = a->angle_mdeg;
-    a->velocity_mdps   = (int32_t)(((int64_t)delta * 1000) / (int32_t)dt_ms);
+    velocity_update(a, raw_angle, dt_ms);
+    a->last_angle_mdeg = raw_angle;
 }
 
 void MOTOR_SENSORS_UPDATE_ENCODER(motor_sensors_t *inst,
@@ -185,9 +256,9 @@ void MOTOR_SENSORS_SET_ANGLE_ZERO(motor_sensors_t *inst)
 {
     /* Aktuelle Position als Nullpunkt merken; ab jetzt liefert der Sensor
      * an dieser Position 0 mdeg. */
-    inst->angle.zero_offset_mdeg = inst->angle.angle_mdeg;
-    inst->angle.angle_mdeg       = 0;
-    inst->angle.last_angle_mdeg  = 0;
+    inst->angle.zero_offset_mdeg += inst->angle.angle_mdeg;
+    inst->angle.angle_mdeg        = 0;
+    /* Der Geschwindigkeitsverlauf ist absolut und bleibt gueltig. */
 }
 
 void MOTOR_SENSORS_SET_ENCODER_ZERO(motor_sensors_t *inst)

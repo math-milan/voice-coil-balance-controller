@@ -12,6 +12,7 @@
 #include "sensors/vbus_sensor.h"
 #include "hardware/gpio_irq.h"
 #include "controllers/tmp_controller.h"
+#include "common/adc_accumulator.h"
 
 #define SENSOR_CONTROLLER_MOTION_SAMPLE_RATE_HZ 100U
 
@@ -128,7 +129,10 @@ typedef struct
     sensor_data_t data;
 
     uint32_t last_motion_tick;   /* Zeitstempel des letzten Winkel-/Geber-Updates (HAL_GetTick) */
-    uint32_t last_adc_sequence;
+    uint32_t last_adc_sequence;          /* Sequenz des letzten Samples im zuletzt verarbeiteten Block */
+    uint32_t last_adc_block_timestamp;   /* DWT-Zeitstempel des letzten Samples im letzten Block */
+    bool     adc_block_started;          /* erster Block nach dem Start ist nur Referenz */
+    adc_accumulator_t raw_acc;           /* Akkumulator fuer SENSOR_CONTROLLER_UPDATE_RAW() */
 
 } sensor_controller_t;
 
@@ -139,11 +143,13 @@ typedef struct
 /// @return false bei ungueltigen Parametern
 bool SENSOR_CONTROLLER_INIT(sensor_controller_t *inst, I2C_HandleTypeDef *hi2c);
 
-/* Consumes the latest regular ADC DMA sample when one is ready, then updates
- * the sensor state in the foreground. */
+/* Alle 10 ms: holt die in der ADC-ISR aufaddierten Blocksummen ab (alle
+ * 10-kHz-Samples, keine Luecken) und aktualisiert die Sensoren aus den
+ * Blockmitteln. adc_samples_missed zaehlt per DWT-Zeitstempel erkannte Verluste. */
 void SENSOR_CONTROLLER_UPDATE(sensor_controller_t *inst);
 
-/* Processes explicit raw samples; primarily useful for tests and diagnostics. */
+/* Einzelne Rohwerte einspeisen (Tests/Diagnose); laeuft durch dieselbe
+ * Akkumulator-/Dezimierungskette, verarbeitet wird alle 10 ms. */
 void SENSOR_CONTROLLER_UPDATE_RAW(sensor_controller_t *inst,
                                   uint16_t adc_angle_a,
                                   uint16_t adc_angle_b,

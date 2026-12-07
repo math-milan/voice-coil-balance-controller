@@ -6,7 +6,9 @@ Werkzeuge zur Kommunikation mit der Firmware über USART3 (115200 Baud, 8N1).
 |---|---|
 | `sensor_viewer.py` | Live-Anzeige der Telemetrie mit Plot und optionaler CSV-Aufzeichnung (GUI) |
 | `controller_data_logger.py` | Telemetrie als CSV mitschreiben, Sprungantwort-Messungen erkennen und separat speichern |
-| `step_response.py` | Einzelne Sprungantwort auslösen, speichern und plotten; gespeicherte Messungen anzeigen |
+| `step_response.py` | Sprungantwort mitschneiden (Versuch zur Compile-Zeit festgelegt), speichern und plotten; gespeicherte Messungen anzeigen |
+| `mech_fit.py` | MECH-Messreihe auswerten: Beschleunigung je Strom, Kt/J, Haltestrom, Gegen-EMK |
+| `controller_design.py` | Reglerauslegung aus VOLT-, CUR- und MECH-Messungen: R/L, Kt/J, PI-Werte (Q16) für Strom-, Drehzahl- und Lageregler, Phasenreserve, Kaskaden-Simulation |
 
 ## Installation
 
@@ -14,7 +16,7 @@ Werkzeuge zur Kommunikation mit der Firmware über USART3 (115200 Baud, 8N1).
 python -m pip install -r tools/requirements.txt
 ```
 
-`pyserial` ist Pflicht, `matplotlib` wird nur für die Plots in `step_response.py` gebraucht.
+`pyserial` ist Pflicht, `matplotlib` wird nur für die Plots gebraucht, `numpy` für `mech_fit.py`.
 Den COM-Port findest du im Geräte-Manager oder in der Port-Auswahl von `sensor_viewer.py`.
 
 ## Firmware-Variante wählen
@@ -79,21 +81,78 @@ außen) oder ein Sensor ungültig wird. Die Ruhelage unterhalb von MIN ist
 erlaubt. Die bis dahin
 aufgezeichneten Daten werden trotzdem gesendet, der Grund steht in `status`.
 
-**Vorsicht:** Mit kleinen Sprüngen anfangen. Bei `MECH` ist das Vorzeichen
-(positiver Strom = Bewegung nach oben?) noch nicht gesichert.
+**Vorsicht:** Mit kleinen Sprüngen anfangen. Bei `MECH` hebt positiver Strom
+die Wippe (gemessen: +100 mA → 40,8° auf 43,8° in 140 ms).
 
-### Variante A: Einzelmessung mit `step_response.py`
+### Variante A: Versuch zur Compile-Zeit, Mitschnitt mit `step_response.py`
 
-```powershell
-python tools/step_response.py --port COM5 VOLT 0 300
-python tools/step_response.py --port COM5 CUR 0 200
-python tools/step_response.py --port COM5 MECH 100 80 --settle-ms 1000
+Der Versuch steht in `software/Core/Includes/application/step_response_config.h`
+und wird mit der Firmware gebaut. Es muss kein Kommando gesendet werden
+(der Empfangsweg PC → STM32 wird dafür nicht gebraucht):
+
+```c
+#define STEP_AUTO_TYPE            STEP_TYPE_VOLTAGE   // _VOLTAGE, _CURRENT, _MECHANICAL
+#define STEP_AUTO_BASE            0                   // Duty bzw. mA
+#define STEP_AUTO_STEP            500                 // nach dem Sprung gilt base + step
+#define STEP_AUTO_STEP_LIST       { 70, 85, 100, 115 } // optional: Messreihe, ersetzt STEP_AUTO_STEP
+#define STEP_AUTO_LIST_LOOP       0                   // 1 = Liste endlos wiederholen
+#define STEP_AUTO_DECIMATION      1U                  // 1 = 10 kHz, 20 = 500 Hz
+#define STEP_AUTO_PRETRIGGER      100U
+#define STEP_AUTO_SAMPLES         1500U
+#define STEP_AUTO_SETTLE_MS       100U
+#define STEP_AUTO_START_DELAY_MS  3000U               // nach READY bis zur ersten Messung
+#define STEP_AUTO_REPEAT_MS       10000U              // Pause nach der Ausgabe, 0 = nur einmal je Reset
 ```
 
-Optionen: `--decim`, `--pre`, `--samples`, `--settle-ms`, `--output`, `--no-plot`.
-Die Datei heißt standardmäßig `step_<TYP>_<Datum>-<Zeit>.csv`. Danach erscheinen
+Mit `STEP_AUTO_STEP_LIST` nimmt jede Messung die nächste Sprunghöhe aus der
+Liste; nach dem letzten Eintrag meldet die Firmware `#AUTO done` und hört auf
+(neue Reihe per Reset). Zwischen den Messungen liegt `STEP_AUTO_REPEAT_MS`
+(bei 0: 3 s). Ohne Liste die Zeile auskommentieren.
+
+Jeder Wert lässt sich auch per Compiler-Option setzen, z. B.
+`-DSTEP_AUTO_TYPE=STEP_TYPE_CURRENT -DSTEP_AUTO_STEP=200`.
+
+**Vorsicht:** Die Brücke wird nach dem Anlauf ohne weiteres Zutun angesteuert,
+bei `STEP_AUTO_REPEAT_MS > 0` periodisch.
+
+Mitschneiden:
+
+```powershell
+python tools/step_response.py --port COM9
+python tools/step_response.py --port COM9 --count 3 --no-plot
+```
+
+Das Skript sendet nichts und speichert den nächsten vollständigen Messblock.
+Ohne Wiederholung das Skript zuerst starten und dann den STM32 resetten.
+Optionen: `--count`, `--output`, `--timeout`, `--no-plot`.
+Die Datei heißt standardmäßig `step_<TYP>_b<base>_s<step>_<Datum>-<Zeit>.csv`. Danach erscheinen
 eine kurze Zusammenfassung (Werte vor/nach dem Sprung, bei `VOLT` eine grobe
 Schätzung von R) und ein Plot.
+
+### MECH-Messreihe auswerten mit `mech_fit.py`
+
+Für die Mechanik eine Reihe von Stromsprüngen aus der Ruhelage fahren
+(Voreinstellung in `step_response_config.h`: `MECH`, `base` 0, Liste
+70/85/100/115 mA, 5 kHz, 300 ms) und alle Blöcke mitschneiden:
+
+```powershell
+python tools/step_response.py --port COM9 --count 4 --no-plot
+python tools/mech_fit.py step_MECH_*.csv
+```
+
+Bei konstantem Strom beschleunigt die Wippe nahezu gleichmäßig. Pro Datei wird
+im Fenster ab `--t-start` (Standard 10 ms, Stromanstieg überspringen) eine
+Parabel an den Winkel angepasst. Über alle Ströme liefert die Gerade
+`a = (Kt/J)·I − τ_last/J`:
+
+- Steigung → `Kt/J`
+- Nullstelle → rechnerischer Haltestrom (ohne Haftreibung)
+- aus Spannung und Winkelgeschwindigkeit: Gegen-EMK `Ke` und `R`; mit der
+  Annahme `Kt = Ke` (SI, auf den Wippenwinkel bezogen) zusätzlich `J` und `τ_last`
+
+Messungen ohne Bewegung (< 0,3°) werden als „nicht abgehoben“ gelistet und
+nicht in die Gerade einbezogen. Für die Gerade braucht es mindestens zwei
+Ströme mit Bewegung. Optionen: `--t-start`, `--t-end`, `--max-angle`, `--no-plot`.
 
 ### Variante B: Messreihe mit `controller_data_logger.py`
 
@@ -170,5 +229,4 @@ Weitere Kopfwerte: `status` (`OK`, `ABORTED_USER`, `ABORTED_SUPERVISOR`,
 `ABORTED_ANGLE`, `ABORTED_SENSOR`), `decimation`, `base_rate_hz`, `samples`,
 `settle_ms`, `pwm_arr`, `duty_limit`, `current_kp_q16`, `current_ki_ts_q16`,
 `current_feedback_filter`, `vbus_end_mV`, `angle_start_mdeg`, `angle_end_mdeg`,
-`mosfet_temperature_mC`, `start_tick_ms`, beim Logger `corrupt_lines`, bei
-`step_response.py` zusätzlich `command`.
+`mosfet_temperature_mC`, `start_tick_ms`, beim Logger `corrupt_lines`.

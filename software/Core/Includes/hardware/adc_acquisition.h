@@ -10,6 +10,7 @@
 
 #include "stm32f1xx_hal.h"
 #include <stdint.h>
+#include "common/adc_accumulator.h"
 
 /* ------------------------------------------------------------------ */
 /* Indices into adc_regular[]                                          */
@@ -48,6 +49,12 @@ extern volatile uint32_t adc_injected_count;
 /* Advances once per completed 10-kHz regular ADC scan. */
 extern volatile uint32_t adc_regular_sequence;
 extern volatile uint32_t adc_regular_timestamp;
+
+/* ISR accumulator: every regular scan is summed here (see adc_accumulator.h). */
+extern adc_accumulator_t adc_regular_acc;
+
+/* ADC regular trigger period in DWT cycles (72 MHz / 10 kHz). */
+#define ADC_REGULAR_CYCLES_PER_SAMPLE  7200U
 
 /* Set to 1 by the ISR callbacks; clear them in the consumer. */
 extern volatile uint8_t adc_regular_ready;

@@ -63,16 +63,32 @@ static int32_t angle_from_raw_x8(const angle_sensor_t *a, int32_t raw_a_x8, int3
     }
 }
 
-/* Geschwindigkeit: Mehrfachdifferenz ueber SPAN Samples, danach PT1. */
+/*
+ * Geschwindigkeit: Steigung der Ausgleichsgeraden (Least Squares) durch die
+ * letzten SPAN+1 Winkelwerte, danach PT1.
+ *
+ * Gegenueber der reinen Endpunktdifferenz (neuester - aeltester Wert) gehen
+ * alle Stuetzstellen ein: bei gleicher Verzoegerung (SPAN/2 Samples) sinkt die
+ * Rauschvarianz um den Faktor 6*SPAN / ((SPAN+1)(SPAN+2)), z. B. -20 % bei
+ * SPAN = 4, -45 % bei SPAN = 8 (Savitzky-Golay-Ableitung 1. Ordnung). Die
+ * Zeitstempel werden aus den echten dt aufsummiert, ungleichmaessige
+ * Abtastung wird also korrekt gewichtet. Rampen werden exakt (ohne
+ * Steigungsfehler) differenziert.
+ */
 static void velocity_update(angle_sensor_t *a, int32_t raw_angle_mdeg, uint32_t dt_ms)
 {
     const uint8_t n = (uint8_t)(SENSOR_FILTER_VEL_SPAN_MAX + 1U);
     uint8_t idx = (uint8_t)((a->vel_hist_idx + 1U) % n);
     uint8_t span;
-    uint8_t oldest;
     uint8_t i;
-    uint32_t sum_dt = 0U;
-    int32_t delta;
+    int64_t t = 0;          /* Zeit relativ zum neuesten Sample [ms], <= 0 */
+    int64_t sum_t = 0;
+    int64_t sum_y = 0;
+    int64_t sum_tt = 0;
+    int64_t sum_ty = 0;
+    int64_t num;
+    int64_t den;
+    int64_t pts;
     int32_t v_raw;
     int64_t step;
 
@@ -84,19 +100,30 @@ static void velocity_update(angle_sensor_t *a, int32_t raw_angle_mdeg, uint32_t 
         a->vel_hist_fill++;
     }
     span = a->vel_hist_fill;
+    pts  = (int64_t)span + 1;
 
-    oldest = (uint8_t)((idx + n - span) % n);
-    for (i = 0U; i < span; i++)
+    for (i = 0U; i <= span; i++)
     {
-        sum_dt += a->vel_hist_dt_ms[(uint8_t)((idx + n - i) % n)];
+        const uint8_t k = (uint8_t)((idx + n - i) % n);
+        /* Winkel relativ zum neuesten Wert, gewrappt: kein Sprung bei +-180 Grad. */
+        const int64_t y = wrap_mdeg(a->vel_hist_mdeg[k] - raw_angle_mdeg);
+
+        sum_t  += t;
+        sum_y  += y;
+        sum_tt += t * t;
+        sum_ty += t * y;
+        t -= (int64_t)a->vel_hist_dt_ms[k];
     }
-    if (sum_dt == 0U)
+
+    den = (pts * sum_tt) - (sum_t * sum_t);
+    if (den <= 0)
     {
         return;
     }
-
-    delta = wrap_mdeg(raw_angle_mdeg - a->vel_hist_mdeg[oldest]);
-    v_raw = (int32_t)(((int64_t)delta * 1000) / (int64_t)sum_dt);
+    num = (pts * sum_ty) - (sum_t * sum_y);   /* Steigung = num/den [mdeg/ms] */
+    num *= 1000;                               /* -> mdeg/s */
+    num += (num >= 0) ? (den / 2) : -(den / 2);
+    v_raw = (int32_t)(num / den);
 
     step = ((int64_t)v_raw - a->velocity_mdps) * SENSOR_FILTER_VEL_PT1_ALPHA_Q14;
     step += (step >= 0) ? ((int64_t)1 << (IIR_COEF_FRAC - 1U)) : -((int64_t)1 << (IIR_COEF_FRAC - 1U));

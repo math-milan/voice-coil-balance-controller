@@ -1,0 +1,25 @@
+:name: current_step
+:description: Stromsprung 0 -> 100 mA ueber die Sprungantwort-Applikation (STEP CUR)
+: Wippe mechanisch bei 0 rad festgehalten; der Strompfad laeuft ueber PWM-Duty,
+: VBUS, Shunt und Stromkalibrierung der Firmware.
+: app: step
+
+plant HoldAngle 0.0
+emulation RunFor "0.5"
+usart3 WriteChar 0x53
+usart3 WriteChar 0x54
+usart3 WriteChar 0x45
+usart3 WriteChar 0x50
+usart3 WriteChar 0x20
+usart3 WriteChar 0x43
+usart3 WriteChar 0x55
+usart3 WriteChar 0x52
+usart3 WriteChar 0x20
+usart3 WriteChar 0x30
+usart3 WriteChar 0x20
+usart3 WriteChar 0x31
+usart3 WriteChar 0x30
+usart3 WriteChar 0x30
+usart3 WriteChar 0x0D
+emulation RunFor "0.5"
+runMacro $finish

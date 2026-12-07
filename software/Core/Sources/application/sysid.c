@@ -1,0 +1,321 @@
+/*
+ * sysid.c
+ *
+ * Systemidentifikation im geschlossenen Kreis, siehe sysid.h.
+ * Laeuft im Motion-Task (Vordergrund, 100 Hz); der Puffer wird mit dem
+ * Sprungantwort-Recorder geteilt.
+ */
+
+#include "application/sysid.h"
+
+#include <stddef.h>
+#include <stdio.h>
+
+#include "application/step_response.h"
+#include "application/sysid_multisine_table.h"
+#include "common/error_handler.h"
+#include "comm/comm.h"
+
+#define SYSID_DUMP_LINE_CAPACITY 96U
+
+static int16_t clamp_i16(int32_t v)
+{
+    if (v > INT16_MAX)
+    {
+        return INT16_MAX;
+    }
+    if (v < INT16_MIN)
+    {
+        return INT16_MIN;
+    }
+    return (int16_t)v;
+}
+
+static int32_t abs_i32(int32_t v)
+{
+    return (v < 0) ? -v : v;
+}
+
+static const char *abort_reason_name(sysid_abort_reason_t reason)
+{
+    switch (reason)
+    {
+        case SYSID_ABORT_NONE:       return "OK";
+        case SYSID_ABORT_USER:       return "ABORTED_USER";
+        case SYSID_ABORT_SUPERVISOR: return "ABORTED_SUPERVISOR";
+        case SYSID_ABORT_ANGLE:      return "ABORTED_ANGLE";
+        case SYSID_ABORT_SENSOR:     return "ABORTED_SENSOR";
+        default:                     return "ABORTED";
+    }
+}
+
+static int32_t excitation_mA(const sysid_t *inst)
+{
+    const int32_t v = (int32_t)sysid_multisine_table[inst->phase] * inst->cfg.amplitude_mA;
+    /* /32767 mit Rundung */
+    return (v >= 0) ? ((v + 16383) / 32767) : ((v - 16383) / 32767);
+}
+
+void SYSID_INIT(sysid_t *inst)
+{
+    uint32_t bytes = 0U;
+
+    if (inst == NULL)
+    {
+        return;
+    }
+    inst->buffer = (sysid_sample_t *)STEP_RESPONSE_SHARED_BUFFER(&bytes);
+    inst->capacity = bytes / (uint32_t)sizeof(sysid_sample_t);
+    inst->state = SYSID_STATE_IDLE;
+    inst->abort_reason = SYSID_ABORT_NONE;
+    inst->count = 0U;
+    inst->dump_active = false;
+}
+
+const char *SYSID_VALIDATE(const sysid_t *inst, const sysid_config_t *cfg)
+{
+    if ((inst == NULL) || (cfg == NULL))
+    {
+        return "no config";
+    }
+    if ((cfg->amplitude_mA <= 0) || (cfg->amplitude_mA > SYSID_MAX_AMPLITUDE_MA))
+    {
+        return "amplitude out of range";
+    }
+    if ((cfg->periods == 0U) || (cfg->periods > SYSID_MAX_PERIODS) ||
+        ((cfg->periods * SYSID_MULTISINE_PERIOD) > inst->capacity))
+    {
+        return "periods out of range (buffer)";
+    }
+    if (cfg->hold_ms > SYSID_MAX_HOLD_MS)
+    {
+        return "hold_ms out of range";
+    }
+    if ((cfg->max_deviation_mdeg <= 0) || (cfg->max_deviation_mdeg > INT16_MAX))
+    {
+        return "max_deviation out of range";
+    }
+    return NULL;
+}
+
+bool SYSID_START(sysid_t *inst, const sysid_config_t *cfg, const sensor_data_t *sensors)
+{
+    if ((sensors == NULL) || (SYSID_VALIDATE(inst, cfg) != NULL) || SYSID_IS_ACTIVE(inst) ||
+        inst->dump_active)
+    {
+        return false;
+    }
+
+    inst->cfg = *cfg;
+    inst->abort_reason = SYSID_ABORT_NONE;
+    inst->count = 0U;
+    inst->phase = 0U;
+    inst->hold_left = (cfg->hold_ms * SENSOR_CONTROLLER_MOTION_SAMPLE_RATE_HZ) / 1000U;
+    inst->settle_left = SYSID_MULTISINE_PERIOD;
+    inst->vbus_mV = sensors->vbus_mV;
+    inst->mosfet_temperature_mC = sensors->mosfet_temperature_mC;
+    inst->state = SYSID_STATE_HOLD;
+    return true;
+}
+
+int32_t SYSID_UPDATE(sysid_t *inst,
+                     const sensor_data_t *sensors,
+                     int32_t controller_mA,
+                     int32_t raw_angle_mdeg,
+                     bool at_setpoint)
+{
+    int32_t r;
+    int32_t deviation;
+
+    if ((inst == NULL) || (sensors == NULL) || !SYSID_IS_ACTIVE(inst))
+    {
+        return controller_mA;
+    }
+
+    if (inst->state == SYSID_STATE_HOLD)
+    {
+        if (!at_setpoint)
+        {
+            inst->hold_left = (inst->cfg.hold_ms * SENSOR_CONTROLLER_MOTION_SAMPLE_RATE_HZ) / 1000U;
+            return controller_mA;
+        }
+        if (inst->hold_left > 0U)
+        {
+            inst->hold_left--;
+            return controller_mA;
+        }
+        inst->state = SYSID_STATE_SETTLE;
+        inst->phase = 0U;
+    }
+
+    deviation = sensors->angle_mdeg - inst->cfg.setpoint_mdeg;
+    if (abs_i32(deviation) > inst->cfg.max_deviation_mdeg)
+    {
+        SYSID_ABORT(inst, SYSID_ABORT_ANGLE);
+        return controller_mA;
+    }
+
+    r = excitation_mA(inst);
+
+    if (inst->state == SYSID_STATE_SETTLE)
+    {
+        if (inst->settle_left > 0U)
+        {
+            inst->settle_left--;
+        }
+        if (inst->settle_left == 0U)
+        {
+            inst->state = SYSID_STATE_RECORD;
+        }
+    }
+    else /* RECORD */
+    {
+        sysid_sample_t *dst = &inst->buffer[inst->count];
+
+        dst->excitation_mA = clamp_i16(r);
+        dst->command_mA = clamp_i16(controller_mA + r);
+        dst->current_mA = clamp_i16(sensors->current_mA);
+        dst->angle_mdeg = clamp_i16(deviation);
+        dst->angle_raw_mdeg = clamp_i16(raw_angle_mdeg - inst->cfg.setpoint_mdeg);
+        dst->velocity_10mdps = clamp_i16(sensors->angle_velocity_mdps / 10);
+        inst->count++;
+        if (inst->count >= (inst->cfg.periods * SYSID_MULTISINE_PERIOD))
+        {
+            inst->state = SYSID_STATE_DONE;
+        }
+    }
+
+    inst->phase = (inst->phase + 1U) % SYSID_MULTISINE_PERIOD;
+    return controller_mA + r;
+}
+
+void SYSID_ABORT(sysid_t *inst, sysid_abort_reason_t reason)
+{
+    if (SYSID_IS_ACTIVE(inst))
+    {
+        inst->abort_reason = reason;
+        inst->state = SYSID_STATE_ABORTED;
+    }
+}
+
+bool SYSID_IS_ACTIVE(const sysid_t *inst)
+{
+    return (inst != NULL) &&
+           ((inst->state == SYSID_STATE_HOLD) || (inst->state == SYSID_STATE_SETTLE) ||
+            (inst->state == SYSID_STATE_RECORD));
+}
+
+bool SYSID_IS_FINISHED(const sysid_t *inst)
+{
+    return (inst != NULL) &&
+           ((inst->state == SYSID_STATE_DONE) || (inst->state == SYSID_STATE_ABORTED));
+}
+
+bool SYSID_DUMP(sysid_t *inst)
+{
+    if (!SYSID_IS_FINISHED(inst) || inst->dump_active)
+    {
+        return false;
+    }
+    inst->dump_phase = 0U;
+    inst->dump_index = 0U;
+    inst->dump_active = true;
+    return true;
+}
+
+bool SYSID_DUMP_UPDATE(sysid_t *inst)
+{
+    char line[SYSID_DUMP_LINE_CAPACITY];
+    const sysid_config_t *c;
+    int length = 0;
+    bool last = false;
+
+    if ((inst == NULL) || !inst->dump_active)
+    {
+        return false;
+    }
+    c = &inst->cfg;
+
+    switch (inst->dump_phase)
+    {
+        case 0U: length = snprintf(line, sizeof(line), "#SYSID_BEGIN\r\n#type=SYSID\r\n"); break;
+        case 1U: length = snprintf(line, sizeof(line), "#status=%s\r\n", abort_reason_name(inst->abort_reason)); break;
+        case 2U:
+            length = snprintf(line, sizeof(line), "#fs_hz=%lu\r\n#period=%lu\r\n#periods=%lu\r\n",
+                              (unsigned long)SENSOR_CONTROLLER_MOTION_SAMPLE_RATE_HZ,
+                              (unsigned long)SYSID_MULTISINE_PERIOD, (unsigned long)c->periods);
+            break;
+        case 3U:
+            length = snprintf(line, sizeof(line), "#setpoint_mdeg=%ld\r\n#amplitude_mA=%ld\r\n#hold_ms=%lu\r\n",
+                              (long)c->setpoint_mdeg, (long)c->amplitude_mA, (unsigned long)c->hold_ms);
+            break;
+        case 4U:
+            length = snprintf(line, sizeof(line), "#position_kp_q16=%ld\r\n#position_ki_q16=%ld\r\n",
+                              (long)inst->position_kp_q16, (long)inst->position_ki_q16);
+            break;
+        case 5U:
+            length = snprintf(line, sizeof(line), "#speed_kp_q16=%ld\r\n#speed_ki_q16=%ld\r\n#feedforward_mA=%ld\r\n",
+                              (long)inst->speed_kp_q16, (long)inst->speed_ki_q16, (long)inst->feedforward_mA);
+            break;
+        case 6U:
+            length = snprintf(line, sizeof(line), "#vbus_mV=%ld\r\n#mosfet_temperature_mC=%ld\r\n",
+                              (long)inst->vbus_mV, (long)inst->mosfet_temperature_mC);
+            break;
+        case 7U:
+            length = snprintf(line, sizeof(line),
+                              "index,r_mA,i_cmd_mA,i_meas_mA,angle_mdeg,angle_raw_mdeg,velocity_mdps\r\n");
+            break;
+        case 8U:
+            if (inst->dump_index < inst->count)
+            {
+                const sysid_sample_t *s = &inst->buffer[inst->dump_index];
+                length = snprintf(line, sizeof(line), "%lu,%d,%d,%d,%d,%d,%ld\r\n",
+                                  (unsigned long)inst->dump_index, (int)s->excitation_mA,
+                                  (int)s->command_mA, (int)s->current_mA, (int)s->angle_mdeg,
+                                  (int)s->angle_raw_mdeg, (long)s->velocity_10mdps * 10L);
+            }
+            else
+            {
+                length = snprintf(line, sizeof(line), "#SYSID_END\r\n");
+                last = true;
+            }
+            break;
+        default:
+            inst->dump_active = false;
+            inst->state = SYSID_STATE_IDLE;
+            return false;
+    }
+
+    if ((length <= 0) || ((size_t)length >= sizeof(line)))
+    {
+        inst->dump_active = false;
+        inst->state = SYSID_STATE_IDLE;
+        Error_Handler(ERROR_UART_COMMUNICATION);
+        return false;
+    }
+    if (!COMM_TRY_WRITE(line, (size_t)length))
+    {
+        return true;
+    }
+
+    if (last)
+    {
+        inst->dump_active = false;
+        inst->state = SYSID_STATE_IDLE;
+        return false;
+    }
+    if (inst->dump_phase == 8U)
+    {
+        inst->dump_index++;
+    }
+    else
+    {
+        inst->dump_phase++;
+    }
+    return true;
+}
+
+bool SYSID_IS_DUMPING(const sysid_t *inst)
+{
+    return (inst != NULL) && inst->dump_active;
+}

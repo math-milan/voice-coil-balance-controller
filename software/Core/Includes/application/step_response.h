@@ -77,6 +77,8 @@ typedef struct
     uint32_t pretrigger;    /* gespeicherte Samples vor dem Sprung */
     uint32_t samples;       /* gespeicherte Samples insgesamt */
     uint32_t settle_ms;     /* Einschwingzeit auf base vor der Aufzeichnung */
+    int32_t op_setpoint_mdeg; /* MECH_OP: Arbeitspunkt, an dem der Sprung startet
+                                 (Wippe frei, Strom = Haltestrom); 0 = vom Anschlag */
 } step_response_config_t;
 
 typedef struct
@@ -148,5 +150,9 @@ bool STEP_RESPONSE_DUMP_UPDATE(step_response_t *inst);
 bool STEP_RESPONSE_IS_DUMPING(const step_response_t *inst);
 
 const char *STEP_RESPONSE_TYPE_NAME(step_type_t type);
+
+/* Messpuffer, den der SYSID-Versuch (sysid.h) mitbenutzt: beide Versuche
+ * laufen nie gleichzeitig, und der Controller hat nur 20 KB RAM. */
+void *STEP_RESPONSE_SHARED_BUFFER(uint32_t *size_bytes);
 
 #endif /* APPLICATION_STEP_RESPONSE_H_ */

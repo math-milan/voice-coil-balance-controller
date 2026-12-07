@@ -1,0 +1,58 @@
+{
+  "_comment": "Einzige Quelle der Plant-Parameter (Renode-Peripherie virtual_plant.cs und plant_reference.py). Herleitung: docs/virtual-plant-renode.md",
+  "format_version": 1,
+
+  "_electrical": "Tauchspule elektrisch (slx: Mechanisches System/Tauchspulle Elektrisch)",
+  "coil_resistance_ohm": 5.2,
+  "coil_inductance_H": 0.00642,
+  "coil_backemf_Vs_per_m": 15.7,
+
+  "_force": "Tauchspule mechanisch: F = (k0 + k1*z) * I",
+  "coil_force_k0_N_per_A": 15.7,
+  "coil_force_k1_N_per_A_m": 10.0,
+
+  "_rocker": "Wippe: J*phi'' = F*L2 + m_r*g*L2 - m*g*L1, J = J0 + m*L1^2 + m_r*L2^2",
+  "rocker_inertia_J0_kgm2": 0.0065,
+  "rocker_mass_kg": 0.2048,
+  "lever_coil_L2_m": 0.09,
+  "lever_load_L1_m": 0.18,
+  "gravity_m_s2": 9.806,
+  "load_mass_kg": 0.05,
+  "angle_limit_rad": 0.16666666666666666,
+  "initial_angle_rad": 0.16666666666666666,
+  "initial_velocity_rad_s": 0.0,
+
+  "_integration": "explizites Euler-Verfahren mit fester Teilschrittweite",
+  "integration_substep_s": 0.00001,
+
+  "_bridge": "H-Bruecke als Mittelwertmodell, U_fw = (CCR2 - CCR1) / ARR * vbus",
+  "vbus_V": 24.0,
+  "pwm_arr": 3600,
+  "coil_polarity": -1,
+
+  "_adc": "Umrechnung in 12-bit-Rohwerte ueber die Firmware-Kalibrierung (calibration_config.h)",
+  "angle_center_mdeg": 51000.0,
+  "angle_direction": -1,
+  "angle_gear_numerator": 16,
+  "angle_gear_denominator": 5,
+  "angle_cal_slope_q12": 360088,
+  "angle_cal_offset_mdeg": 0,
+  "shunt_mid_V": 1.65,
+  "shunt_gain_V_per_A": 0.05,
+  "adc_vref_V": 3.3,
+  "vbus_cal_slope_q12": 30007,
+  "pt1000_cal_slope_q12": 134737,
+  "pt1000_cal_offset_cdeg": -67369,
+  "temperature_C": 25.0,
+  "mosfet_temperature_C": 30.0,
+
+  "_faults": "Default: keine Fehler. Szenarien ueberschreiben diese Werte zur Laufzeit.",
+  "adc_noise_lsb": 0.0,
+  "adc_offset_lsb": 0.0,
+  "adc_jitter_us": 0.0,
+  "disturbance_current_A": 0.0,
+  "random_seed": 12345,
+
+  "_log": "CSV-Log: jede n-te 10-kHz-Periode",
+  "log_decimation": 10
+}

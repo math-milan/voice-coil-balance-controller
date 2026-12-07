@@ -1,0 +1,10 @@
+:name: zero_load
+:description: Ruhende Strecke - Sollwinkel (46 Grad) = Initialwinkel, kein Fehler
+: Ausgewertet wird das Rauschen der Winkelgeschwindigkeit nach dem Einschwingen.
+: app: motor
+
+plant HoldAngleMdeg 46000
+emulation RunFor "0.3"
+plant ReleaseAngle
+emulation RunFor "2.7"
+runMacro $finish

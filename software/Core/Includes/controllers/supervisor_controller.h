@@ -7,6 +7,7 @@
 
 #include "controllers/sensor_controller.h"
 #include "controllers/supervisor_config.h"
+#include "common/runtime_config.h"
 
 typedef enum
 {
@@ -43,6 +44,13 @@ typedef struct
     uint32_t limit_stall_current_sum_mA;
     uint32_t limit_stall_samples;
     volatile bool drive_active;
+    /* Aktiver Positionssollwert der Motion-Regelung (nur fuer die
+     * Stall-Erkennung). Ohne gemeldeten Sollwert gilt das alte Verhalten. */
+    volatile int32_t position_setpoint_mdeg;
+    volatile bool position_setpoint_known;
+    /* Laufzeitgrenzen; Default aus supervisor_config.h, aenderbar ueber
+     * SUPERVISOR_CONTROLLER_SET_LIMITS (config_manager). */
+    safety_limits_t limits;
 } supervisor_controller_t;
 
 void SUPERVISOR_CONTROLLER_INIT(supervisor_controller_t *inst);
@@ -62,6 +70,19 @@ bool SUPERVISOR_CONTROLLER_RESET(supervisor_controller_t *inst,
 /* Antrieb (Stromregler/Bruecke) aktiv? Nur dann wird das Haengen am
  * Anschlag bewertet; die passive Wippe in Ruhelage loest nichts aus. */
 void SUPERVISOR_CONTROLLER_SET_DRIVE_ACTIVE(supervisor_controller_t *inst, bool active);
+
+/* Meldet den aktiven (gerampten) Positionssollwert. Betrifft nur die
+ * Stall-Erkennung: Sie startet erst, wenn der Sollwert in [MIN, MAX] liegt,
+ * damit ein gewollter Anlauf vom Anschlag nicht als Haengen gilt. Wird beim
+ * Abschalten des Antriebs verworfen. */
+void SUPERVISOR_CONTROLLER_SET_POSITION_SETPOINT(supervisor_controller_t *inst,
+                                                 int32_t setpoint_mdeg);
+
+/* RUNTIME-CONFIGURATION: Uebernimmt validierte Grenzen (atomar gegenueber
+ * dem Strom-ISR). Liefert false bei ungueltigen Werten oder aktivem Antrieb;
+ * die bisherigen Grenzen bleiben dann erhalten. */
+bool SUPERVISOR_CONTROLLER_SET_LIMITS(supervisor_controller_t *inst,
+                                      const safety_limits_t *limits);
 
 bool SUPERVISOR_CONTROLLER_IS_TRIPPED(const supervisor_controller_t *inst);
 uint32_t SUPERVISOR_CONTROLLER_GET_ACTIVE_EVENTS(const supervisor_controller_t *inst);

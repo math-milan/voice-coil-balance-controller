@@ -87,3 +87,13 @@ void CALIBRATION_SET_ZERO(calibration_t *cal, int32_t raw_zero)
         cal->offset = -(((raw_zero * cal->slope) + CAL_ROUND) >> CAL_FRAC);
     }
 }
+
+void CALIBRATION_SET(calibration_t *cal, int32_t slope_q12, int32_t offset)
+{
+    if (cal != NULL)
+    {
+        cal->slope  = slope_q12;
+        cal->offset = offset;
+        cal->valid  = true;
+    }
+}

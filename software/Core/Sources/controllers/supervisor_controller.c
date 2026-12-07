@@ -2,13 +2,18 @@
 
 #include <stddef.h>
 
-#define SUPERVISOR_ANGLE_CENTER_MDEG     ((SUPERVISOR_MIN_ANGLE_MDEG + SUPERVISOR_MAX_ANGLE_MDEG) / 2)
-
 /* Geschwindigkeit in Richtung der naechstgelegenen Grenze (>0 = nach aussen). */
-static int32_t outward_velocity_mdps(int32_t angle_mdeg, int32_t velocity_mdps)
+static int32_t outward_velocity_mdps(const safety_limits_t *l,
+                                     int32_t angle_mdeg, int32_t velocity_mdps)
 {
-    return (angle_mdeg < SUPERVISOR_ANGLE_CENTER_MDEG) ? -velocity_mdps
-                                                       : velocity_mdps;
+    const int32_t center = l->min_angle_mdeg + ((l->max_angle_mdeg - l->min_angle_mdeg) / 2);
+
+    return (angle_mdeg < center) ? -velocity_mdps : velocity_mdps;
+}
+
+static bool requires(const safety_limits_t *l, uint8_t flag)
+{
+    return (l->require_valid_flags & flag) != 0U;
 }
 
 static void limit_stall_restart(supervisor_controller_t *inst,
@@ -30,6 +35,7 @@ static void limit_stall_restart(supervisor_controller_t *inst,
 static bool limit_stall_update(supervisor_controller_t *inst,
                                const sensor_data_t *data)
 {
+    const safety_limits_t *l = &inst->limits;
     const uint32_t now = HAL_GetTick();
     int32_t angle;
     int32_t current;
@@ -38,9 +44,14 @@ static bool limit_stall_update(supervisor_controller_t *inst,
 
     if ((data == NULL) || !inst->drive_active ||
         !data->angle_valid || !data->current_valid ||
-        ((data->angle_mdeg >= SUPERVISOR_MIN_ANGLE_MDEG) &&
-         (data->angle_mdeg <= SUPERVISOR_MAX_ANGLE_MDEG)))
+        ((data->angle_mdeg >= l->min_angle_mdeg) &&
+         (data->angle_mdeg <= l->max_angle_mdeg)) ||
+        (inst->position_setpoint_known &&
+         ((inst->position_setpoint_mdeg < l->min_angle_mdeg) ||
+          (inst->position_setpoint_mdeg > l->max_angle_mdeg))))
     {
+        /* Sollwert noch ausserhalb [MIN, MAX]: gewollter Anlauf vom
+         * Anschlag, kein Haengen. Fenster startet erst danach. */
         inst->limit_stall_active = false;
         return false;
     }
@@ -60,19 +71,21 @@ static bool limit_stall_update(supervisor_controller_t *inst,
     inst->limit_stall_current_sum_mA += (uint32_t)current;
     inst->limit_stall_samples++;
 
-    if ((now - inst->limit_stall_start_tick) < SUPERVISOR_LIMIT_STALL_TIME_MS)
+    if ((now - inst->limit_stall_start_tick) < l->limit_stall_time_ms)
     {
         return false;
     }
 
     /* Fortschritt nach innen (>0 = Richtung erlaubter Bereich). */
-    progress = (angle < SUPERVISOR_MIN_ANGLE_MDEG)
+    progress = (angle < l->min_angle_mdeg)
                    ? (angle - inst->limit_stall_start_angle_mdeg)
                    : (inst->limit_stall_start_angle_mdeg - angle);
-    mean_current = inst->limit_stall_current_sum_mA / inst->limit_stall_samples;
+    mean_current = (inst->limit_stall_samples > 0U)
+                       ? (inst->limit_stall_current_sum_mA / inst->limit_stall_samples)
+                       : 0U;
 
-    if ((mean_current >= (uint32_t)SUPERVISOR_LIMIT_CURRENT_MA) &&
-        (progress < SUPERVISOR_LIMIT_MIN_PROGRESS_MDEG))
+    if ((mean_current >= (uint32_t)l->limit_current_mA) &&
+        (progress < l->limit_min_progress_mdeg))
     {
         return true;
     }
@@ -82,7 +95,8 @@ static bool limit_stall_update(supervisor_controller_t *inst,
     return false;
 }
 
-static uint32_t evaluate_regular_events(const sensor_data_t *data)
+static uint32_t evaluate_regular_events(const safety_limits_t *l,
+                                        const sensor_data_t *data)
 {
     uint32_t events = SUPERVISOR_EVENT_NONE;
 
@@ -91,92 +105,83 @@ static uint32_t evaluate_regular_events(const sensor_data_t *data)
         return SUPERVISOR_EVENT_SENSOR_DATA_MISSING;
     }
 
-#if SUPERVISOR_REQUIRE_CURRENT_VALID || (SUPERVISOR_MAX_ABS_CURRENT_MA > 0)
-    if (!data->current_valid)
+    if ((requires(l, SAFETY_REQUIRE_CURRENT_VALID) || (l->max_abs_current_mA > 0)) &&
+        !data->current_valid)
     {
         events |= SUPERVISOR_EVENT_CURRENT_INVALID;
     }
-#endif
 
-#if SUPERVISOR_REQUIRE_VBUS_VALID || \
-    (SUPERVISOR_MIN_VBUS_MV > 0) || (SUPERVISOR_MAX_VBUS_MV > 0)
-    if (!data->vbus_valid)
+    if ((requires(l, SAFETY_REQUIRE_VBUS_VALID) ||
+         (l->min_vbus_mV > 0) || (l->max_vbus_mV > 0)) &&
+        !data->vbus_valid)
     {
         events |= SUPERVISOR_EVENT_VBUS_INVALID;
     }
-#endif
-#if SUPERVISOR_MIN_VBUS_MV > 0
-    if (data->vbus_valid && (data->vbus_mV < SUPERVISOR_MIN_VBUS_MV))
+    if ((l->min_vbus_mV > 0) && data->vbus_valid && (data->vbus_mV < l->min_vbus_mV))
     {
         events |= SUPERVISOR_EVENT_VBUS_UNDERVOLTAGE;
     }
-#endif
-#if SUPERVISOR_MAX_VBUS_MV > 0
-    if (data->vbus_valid && (data->vbus_mV > SUPERVISOR_MAX_VBUS_MV))
+    if ((l->max_vbus_mV > 0) && data->vbus_valid && (data->vbus_mV > l->max_vbus_mV))
     {
         events |= SUPERVISOR_EVENT_VBUS_OVERVOLTAGE;
     }
-#endif
 
-#if SUPERVISOR_REQUIRE_MOSFET_TEMPERATURE_VALID || \
-    (SUPERVISOR_MAX_MOSFET_TEMP_MC > 0)
-    if (!data->mosfet_temperature_valid)
+    if ((requires(l, SAFETY_REQUIRE_MOSFET_TEMPERATURE_VALID) ||
+         (l->max_mosfet_temp_mC > 0)) &&
+        !data->mosfet_temperature_valid)
     {
         events |= SUPERVISOR_EVENT_MOSFET_TEMPERATURE_INVALID;
     }
-#endif
-#if SUPERVISOR_MAX_MOSFET_TEMP_MC > 0
-    if (data->mosfet_temperature_valid &&
-        (data->mosfet_temperature_mC > SUPERVISOR_MAX_MOSFET_TEMP_MC))
+    if ((l->max_mosfet_temp_mC > 0) && data->mosfet_temperature_valid &&
+        (data->mosfet_temperature_mC > l->max_mosfet_temp_mC))
     {
         events |= SUPERVISOR_EVENT_MOSFET_OVERTEMPERATURE;
     }
-#endif
 
-#if SUPERVISOR_REQUIRE_PT1000_VALID || (SUPERVISOR_MAX_PT1000_TEMP_CDEG > 0)
-    if (!data->pt1000_valid)
+    if ((requires(l, SAFETY_REQUIRE_PT1000_VALID) || (l->max_pt1000_temp_cdeg > 0)) &&
+        !data->pt1000_valid)
     {
         events |= SUPERVISOR_EVENT_PT1000_INVALID;
     }
-#endif
-#if SUPERVISOR_MAX_PT1000_TEMP_CDEG > 0
-    if (data->pt1000_valid &&
-        (data->pt1000_temperature_cdeg > SUPERVISOR_MAX_PT1000_TEMP_CDEG))
+    if ((l->max_pt1000_temp_cdeg > 0) && data->pt1000_valid &&
+        (data->pt1000_temperature_cdeg > l->max_pt1000_temp_cdeg))
     {
         events |= SUPERVISOR_EVENT_PT1000_OVERTEMPERATURE;
     }
-#endif
 
-#if SUPERVISOR_REQUIRE_ANGLE_VALID
-    if (!data->angle_valid)
+    if (requires(l, SAFETY_REQUIRE_ANGLE_VALID) && !data->angle_valid)
     {
         events |= SUPERVISOR_EVENT_ANGLE_INVALID;
     }
-#endif
 
-#if SUPERVISOR_ANGLE_SOURCE == 0 || SUPERVISOR_ANGLE_SOURCE == 2
-    /* Nur Bewegung von der Grenze weg (nach aussen) ist ein Fehler. */
-    if (data->angle_valid &&
-        (outward_velocity_mdps(data->angle_mdeg, data->angle_velocity_mdps) >
-         SUPERVISOR_MAX_ABS_VELOCITY_MDPS) &&
-        ((data->angle_mdeg < SUPERVISOR_MIN_ANGLE_MDEG) ||
-         (data->angle_mdeg > SUPERVISOR_MAX_ANGLE_MDEG)))
+    if ((l->angle_source == SAFETY_ANGLE_SOURCE_ANGLE_SENSOR) ||
+        (l->angle_source == SAFETY_ANGLE_SOURCE_BOTH))
     {
-        events |= SUPERVISOR_EVENT_ANGLE_VELOCITY_TOO_HIGH;
+        /* Nur Bewegung von der Grenze weg (nach aussen) ist ein Fehler. */
+        if (data->angle_valid &&
+            (outward_velocity_mdps(l, data->angle_mdeg, data->angle_velocity_mdps) >
+             l->max_abs_velocity_mdps) &&
+            ((data->angle_mdeg < l->min_angle_mdeg) ||
+             (data->angle_mdeg > l->max_angle_mdeg)))
+        {
+            events |= SUPERVISOR_EVENT_ANGLE_VELOCITY_TOO_HIGH;
+        }
     }
-#endif
 
-#if SUPERVISOR_ANGLE_SOURCE == 1 || SUPERVISOR_ANGLE_SOURCE == 2
-    if (!data->encoder1_valid)
+    if ((l->angle_source == SAFETY_ANGLE_SOURCE_ENCODER) ||
+        (l->angle_source == SAFETY_ANGLE_SOURCE_BOTH))
     {
-        events |= SUPERVISOR_EVENT_ANGLE_INVALID;
+        if (!data->encoder1_valid)
+        {
+            events |= SUPERVISOR_EVENT_ANGLE_INVALID;
+        }
     }
-#endif
 
     return events;
 }
 
-static uint32_t evaluate_current_events(const sensor_data_t *data)
+static uint32_t evaluate_current_events(const safety_limits_t *l,
+                                        const sensor_data_t *data)
 {
     uint32_t events = SUPERVISOR_EVENT_NONE;
 
@@ -185,14 +190,12 @@ static uint32_t evaluate_current_events(const sensor_data_t *data)
         return SUPERVISOR_EVENT_SENSOR_DATA_MISSING;
     }
 
-#if SUPERVISOR_MAX_ABS_CURRENT_MA > 0
-    if (data->current_valid &&
-        ((data->current_mA > SUPERVISOR_MAX_ABS_CURRENT_MA) ||
-         (data->current_mA < -SUPERVISOR_MAX_ABS_CURRENT_MA)))
+    if ((l->max_abs_current_mA > 0) && data->current_valid &&
+        ((data->current_mA > l->max_abs_current_mA) ||
+         (data->current_mA < -l->max_abs_current_mA)))
     {
         events |= SUPERVISOR_EVENT_OVERCURRENT;
     }
-#endif
 
     if (data->ov_irq_flag)
     {
@@ -249,6 +252,9 @@ void SUPERVISOR_CONTROLLER_INIT(supervisor_controller_t *inst)
     inst->limit_stall_current_sum_mA = 0U;
     inst->limit_stall_samples = 0U;
     inst->drive_active = false;
+    inst->position_setpoint_mdeg = 0;
+    inst->position_setpoint_known = false;
+    RUNTIME_CONFIG_GET_DEFAULT_LIMITS(&inst->limits);
 }
 
 void SUPERVISOR_CONTROLLER_SET_DRIVE_ACTIVE(supervisor_controller_t *inst, bool active)
@@ -256,6 +262,20 @@ void SUPERVISOR_CONTROLLER_SET_DRIVE_ACTIVE(supervisor_controller_t *inst, bool 
     if (inst != NULL)
     {
         inst->drive_active = active;
+        if (!active)
+        {
+            inst->position_setpoint_known = false;
+        }
+    }
+}
+
+void SUPERVISOR_CONTROLLER_SET_POSITION_SETPOINT(supervisor_controller_t *inst,
+                                                 int32_t setpoint_mdeg)
+{
+    if (inst != NULL)
+    {
+        inst->position_setpoint_mdeg = setpoint_mdeg;
+        inst->position_setpoint_known = true;
     }
 }
 
@@ -267,7 +287,7 @@ bool SUPERVISOR_CONTROLLER_UPDATE(supervisor_controller_t *inst,
         return true;
     }
 
-    uint32_t events = evaluate_regular_events(data);
+    uint32_t events = evaluate_regular_events(&inst->limits, data);
 
     /* Bewegung nach aussen nur bei aktivem Antrieb bewerten (wie beim
      * Haengen am Anschlag): Faellt die Wippe nach dem Abschalten zurueck auf
@@ -282,7 +302,7 @@ bool SUPERVISOR_CONTROLLER_UPDATE(supervisor_controller_t *inst,
 
     if (motion_events != SUPERVISOR_EVENT_NONE)
     {
-        if (inst->motion_confirm_samples < SUPERVISOR_MOTION_CONFIRM_SAMPLES)
+        if (inst->motion_confirm_samples < inst->limits.motion_confirm_samples)
         {
             inst->motion_confirm_samples++;
         }
@@ -292,7 +312,7 @@ bool SUPERVISOR_CONTROLLER_UPDATE(supervisor_controller_t *inst,
         inst->motion_confirm_samples = 0U;
     }
 
-    if (inst->motion_confirm_samples < SUPERVISOR_MOTION_CONFIRM_SAMPLES)
+    if (inst->motion_confirm_samples < inst->limits.motion_confirm_samples)
     {
         events &= ~SUPERVISOR_EVENT_ANGLE_VELOCITY_TOO_HIGH;
     }
@@ -317,11 +337,11 @@ bool SUPERVISOR_CONTROLLER_UPDATE_CURRENT(supervisor_controller_t *inst,
         return true;
     }
 
-    events = evaluate_current_events(data);
+    events = evaluate_current_events(&inst->limits, data);
 
     if ((events & SUPERVISOR_EVENT_OVERCURRENT) != 0U)
     {
-        if (inst->overcurrent_confirm_samples < SUPERVISOR_OVERCURRENT_CONFIRM_SAMPLES)
+        if (inst->overcurrent_confirm_samples < inst->limits.overcurrent_confirm_samples)
         {
             inst->overcurrent_confirm_samples++;
         }
@@ -331,7 +351,7 @@ bool SUPERVISOR_CONTROLLER_UPDATE_CURRENT(supervisor_controller_t *inst,
         inst->overcurrent_confirm_samples = 0U;
     }
 
-    if (inst->overcurrent_confirm_samples < SUPERVISOR_OVERCURRENT_CONFIRM_SAMPLES)
+    if (inst->overcurrent_confirm_samples < inst->limits.overcurrent_confirm_samples)
     {
         events &= ~SUPERVISOR_EVENT_OVERCURRENT;
     }
@@ -353,8 +373,8 @@ bool SUPERVISOR_CONTROLLER_RESET(supervisor_controller_t *inst,
 
     primask = __get_PRIMASK();
     __disable_irq();
-    if ((evaluate_regular_events(data) != SUPERVISOR_EVENT_NONE) ||
-        (evaluate_current_events(data) != SUPERVISOR_EVENT_NONE))
+    if ((evaluate_regular_events(&inst->limits, data) != SUPERVISOR_EVENT_NONE) ||
+        (evaluate_current_events(&inst->limits, data) != SUPERVISOR_EVENT_NONE))
     {
         __set_PRIMASK(primask);
         return false;
@@ -372,6 +392,26 @@ bool SUPERVISOR_CONTROLLER_RESET(supervisor_controller_t *inst,
     inst->limit_stall_start_angle_mdeg = 0;
     inst->limit_stall_current_sum_mA = 0U;
     inst->limit_stall_samples = 0U;
+    __set_PRIMASK(primask);
+    return true;
+}
+
+bool SUPERVISOR_CONTROLLER_SET_LIMITS(supervisor_controller_t *inst,
+                                      const safety_limits_t *limits)
+{
+    uint32_t primask;
+
+    if ((inst == NULL) || !RUNTIME_CONFIG_VALIDATE_LIMITS(limits) || inst->drive_active)
+    {
+        return false;
+    }
+
+    primask = __get_PRIMASK();
+    __disable_irq();
+    inst->limits = *limits;
+    inst->overcurrent_confirm_samples = 0U;
+    inst->motion_confirm_samples = 0U;
+    inst->limit_stall_active = false;
     __set_PRIMASK(primask);
     return true;
 }

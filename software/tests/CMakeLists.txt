@@ -43,3 +43,40 @@ else()
 endif()
 
 add_test(NAME sensor_filter_test COMMAND sensor_filter_test)
+
+add_executable(config_store_test
+    config_store_test.c
+    ../Core/Sources/common/runtime_config.c
+    ../Core/Sources/common/config_store.c
+)
+
+target_include_directories(config_store_test PRIVATE
+    ../Core/Includes
+)
+
+target_compile_features(config_store_test PRIVATE c_std_11)
+if(MSVC)
+    target_compile_options(config_store_test PRIVATE /W4 /WX)
+else()
+    target_compile_options(config_store_test PRIVATE -Wall -Wextra -Werror)
+endif()
+
+add_test(NAME config_store_test COMMAND config_store_test)
+
+add_executable(comm_frame_test
+    comm_frame_test.c
+    ../Core/Sources/comm/comm_frame.c
+)
+
+target_include_directories(comm_frame_test PRIVATE
+    ../Core/Includes
+)
+
+target_compile_features(comm_frame_test PRIVATE c_std_11)
+if(MSVC)
+    target_compile_options(comm_frame_test PRIVATE /W4 /WX)
+else()
+    target_compile_options(comm_frame_test PRIVATE -Wall -Wextra -Werror)
+endif()
+
+add_test(NAME comm_frame_test COMMAND comm_frame_test)

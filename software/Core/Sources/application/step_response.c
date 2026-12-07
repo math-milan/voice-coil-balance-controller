@@ -18,7 +18,7 @@
 #include "common/error_handler.h"
 #include "hardware/adc_acquisition.h"
 #include "hardware/pwm.h"
-#include "hardware/serial_telemetry.h"
+#include "comm/comm.h"
 
 #define STEP_DUMP_LINE_CAPACITY 96U
 #define STEP_US_PER_TICK        (1000000U / CURRENT_CONTROLLER_SAMPLE_RATE_HZ)
@@ -366,7 +366,11 @@ bool STEP_RESPONSE_DUMP_UPDATE(step_response_t *inst)
     switch (inst->dump_phase)
     {
         case 0U: length = snprintf(line, sizeof(line), "#STEP_BEGIN\r\n"); break;
-        case 1U: length = snprintf(line, sizeof(line), "#type=%s\r\n", STEP_RESPONSE_TYPE_NAME(c->type)); break;
+        case 1U:
+            length = snprintf(line, sizeof(line), "#type=%s\r\n",
+                              ((c->type == STEP_TYPE_MECHANICAL) && (c->op_setpoint_mdeg != 0))
+                                  ? "MECH_OP" : STEP_RESPONSE_TYPE_NAME(c->type));
+            break;
         case 2U: length = snprintf(line, sizeof(line), "#status=%s\r\n", abort_reason_name(inst->abort_reason)); break;
         case 3U:
             length = snprintf(line, sizeof(line), "#command_unit=%s\r\n",
@@ -391,7 +395,10 @@ bool STEP_RESPONSE_DUMP_UPDATE(step_response_t *inst)
             length = snprintf(line, sizeof(line), "#current_kp_q16=%ld\r\n#current_ki_ts_q16=%ld\r\n",
                               (long)inst->current->pi.kp, (long)inst->current->pi.ki);
             break;
-        case 9U: length = snprintf(line, sizeof(line), "#current_feedback_filter=fir_0.5_0.5\r\n"); break;
+        case 9U:
+            length = snprintf(line, sizeof(line), "#current_feedback_filter=fir_0.5_0.5\r\n#op_setpoint_mdeg=%ld\r\n",
+                              (long)c->op_setpoint_mdeg);
+            break;
         case 10U:
             length = snprintf(line, sizeof(line), "#vbus_start_mV=%ld\r\n#vbus_end_mV=%ld\r\n",
                               (long)inst->vbus_start_mV, (long)inst->vbus_end_mV);
@@ -438,7 +445,7 @@ bool STEP_RESPONSE_DUMP_UPDATE(step_response_t *inst)
         Error_Handler(ERROR_UART_COMMUNICATION);
         return false;
     }
-    if (!SERIAL_TELEMETRY_TRY_WRITE(line, (size_t)length))
+    if (!COMM_TRY_WRITE(line, (size_t)length))
     {
         return true;
     }
@@ -458,6 +465,15 @@ bool STEP_RESPONSE_DUMP_UPDATE(step_response_t *inst)
         inst->dump_phase++;
     }
     return true;
+}
+
+void *STEP_RESPONSE_SHARED_BUFFER(uint32_t *size_bytes)
+{
+    if (size_bytes != NULL)
+    {
+        *size_bytes = (uint32_t)sizeof(step_buffer);
+    }
+    return step_buffer;
 }
 
 bool STEP_RESPONSE_IS_DUMPING(const step_response_t *inst)

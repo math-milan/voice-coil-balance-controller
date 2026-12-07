@@ -33,6 +33,13 @@ typedef struct
     int32_t angle_mdeg;
 
     /**
+     * @brief Ungefilterter Winkel (nur Blockmittel 10 ms) nach Nullpunktkorrektur [mdeg].
+     * @details Messgroesse des Zustandsbeobachters im Motion-Controller; gleicher
+     *          Bezug wie angle_mdeg, aber ohne Winkel-IIR (kein Filterverzug).
+     */
+    int32_t angle_raw_mdeg;
+
+    /**
      * @brief Winkelgeschwindigkeit [mdps].
      * @details Min.: -180000000, Max.: 179999000 bei dt_ms >= 1; der Bereich
      *          skaliert mit dem Abtastintervall.
@@ -175,6 +182,10 @@ void SENSOR_CONTROLLER_UPDATE_SLOW(sensor_controller_t *inst);
 ///        (Kalibrierung, Nullpunkt, Uebersetzung; ohne Eingangsfilter).
 /// @param raw_x8 ADC-Rohwert Kanal A mal 8 (3 Nachkommabits durch Mittelung)
 /// @return Winkel [mdeg]
+/* Nur blockgemittelter (nicht IIR-gefilterter) Winkel, gleiche Skala wie
+ * data.angle_mdeg (Nullpunkt und Uebersetzung Geber -> Wippe). */
+int32_t SENSOR_CONTROLLER_GET_RAW_ANGLE_MDEG(const sensor_controller_t *inst);
+
 int32_t SENSOR_CONTROLLER_ANGLE_RAW_X8_TO_MDEG(const sensor_controller_t *inst, int32_t raw_x8);
 
 #endif

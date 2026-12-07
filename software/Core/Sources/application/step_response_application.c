@@ -7,7 +7,7 @@
  * nach dem Anlauf selbststaendig ("#AUTO ..." kuendigt ihn an).
  *
  * Zusaetzlich Kommandos ueber USART3 (eine Zeile, Felder durch Leerzeichen, Gross-/
- * Kleinschreibung egal): HELP, STATUS, STEP, ABORT, RESET, STREAM ON|OFF.
+ * Kleinschreibung egal): HELP, STATUS, STEP, SYSID, MECHOP, ABORT, RESET, STREAM ON|OFF.
  * Antworten beginnen mit "#OK" bzw. "#ERR"; Messdaten stehen zwischen
  * "#STEP_BEGIN" und "#STEP_END".
  */
@@ -24,7 +24,8 @@
 #include "controllers/supervisor_config.h"
 #include "hardware/adc_acquisition.h"
 #include "hardware/pwm.h"
-#include "hardware/serial_telemetry.h"
+#include "comm/comm.h"
+#include "controllers/comm_config_service.h"
 
 #define SENSOR_STARTUP_TIMEOUT_MS 1000U
 #define SCHEDULER_CLOCK_HZ 72000000U
@@ -32,10 +33,13 @@
 #define SUPERVISOR_WCET_BUDGET_TICKS (SCHEDULER_CLOCK_HZ / 2000U)
 #define TELEMETRY_SERVICE_PERIOD_TICKS (SCHEDULER_CLOCK_HZ / 1000U)
 #define FOREGROUND_LOOP_BUDGET_TICKS (SCHEDULER_CLOCK_HZ / 500U)
+#define MOTION_RESPONSE_DEADLINE_TICKS (SCHEDULER_CLOCK_HZ / SENSOR_CONTROLLER_MOTION_SAMPLE_RATE_HZ)
+#define MOTION_WCET_BUDGET_TICKS (SCHEDULER_CLOCK_HZ / 2000U)
 
 enum
 {
     STEP_TASK_SUPERVISOR = 0U,
+    STEP_TASK_MOTION,
     STEP_TASK_TELEMETRY
 };
 
@@ -79,12 +83,16 @@ static void step_telemetry_task(void *context, uint32_t sequence, uint32_t misse
 
     (void)sequence;
     (void)missed;
-    if (STEP_RESPONSE_IS_DUMPING(&inst->step))
+    if (STEP_RESPONSE_IS_DUMPING(&inst->step) || SYSID_IS_DUMPING(&inst->sysid))
     {
-        SERIAL_TELEMETRY_SERVICE();
-        if (!STEP_RESPONSE_DUMP_UPDATE(&inst->step))
+        bool more;
+
+        COMM_SERVICE();
+        more = inst->sysid_mode ? SYSID_DUMP_UPDATE(&inst->sysid)
+                                : STEP_RESPONSE_DUMP_UPDATE(&inst->step);
+        if (!more)
         {
-            SERIAL_TELEMETRY_SET_STREAMING(inst->stream_after_step);
+            COMM_SET_STREAMING(inst->stream_after_step);
             inst->state = SUPERVISOR_CONTROLLER_IS_TRIPPED(&inst->supervisor)
                               ? SR_APP_ERROR
                               : SR_APP_IDLE;
@@ -96,8 +104,8 @@ static void step_telemetry_task(void *context, uint32_t sequence, uint32_t misse
     }
     else
     {
-        SERIAL_TELEMETRY_UPDATE(&inst->sensor.data, &inst->motion_unused,
-                                &inst->current, &inst->supervisor);
+        COMM_TELEMETRY_UPDATE(&inst->sensor.data, &inst->motion,
+                              &inst->current, &inst->supervisor);
     }
 }
 
@@ -112,6 +120,106 @@ static void step_supervisor_task(void *context, uint32_t sequence, uint32_t miss
         &inst->supervisor,
         ((missed == 0U) &&
          (sample_age < (2U * SUPERVISOR_RESPONSE_DEADLINE_TICKS))) ? &sensors : NULL);
+}
+
+static int32_t abs_i32(int32_t v)
+{
+    return (v < 0) ? -v : v;
+}
+
+/* MECH_OP, Haltephase: Motion-Controller haelt den Arbeitspunkt; nach
+ * MECH_OP_HOLD_MS in Ruhe startet der 10-kHz-Sprung mit dem aktuellen
+ * Stromsollwert als Grundwert (Lageregelung aus, Strom eingefroren). */
+static void mech_op_motion(step_response_application_t *inst, uint32_t sequence, uint32_t missed)
+{
+    const sensor_data_t sensors = SENSOR_CONTROLLER_GET_DATA(&inst->sensor);
+
+    if (!inst->mech_op_holding)
+    {
+        return;     /* Sprung laeuft im Stromregler-Takt (step_response.c) */
+    }
+    if ((missed != 0U) || (sensors.motion_sample_sequence != sequence) ||
+        !MOTION_CONTROLLER_UPDATE(&inst->motion, &sensors))
+    {
+        inst->mech_op_holding = false;
+        inst->mech_op_failed = true;
+        return;
+    }
+
+    SUPERVISOR_CONTROLLER_SET_POSITION_SETPOINT(&inst->supervisor,
+                                                inst->motion.position_setpoint_mdeg);
+    CURRENT_CONTROLLER_SET_CURRENT_INT_32(&inst->current, inst->motion.current_setpoint_mA);
+    CURRENT_CONTROLLER_ENABLE(&inst->current, true);
+
+    if ((inst->motion.position_setpoint_mdeg != inst->motion.position_target_mdeg) ||
+        (abs_i32(sensors.angle_mdeg - inst->mech_op_setpoint_mdeg) > MECH_OP_SETTLED_BAND_MDEG))
+    {
+        inst->mech_op_hold_left = (MECH_OP_HOLD_MS * SENSOR_CONTROLLER_MOTION_SAMPLE_RATE_HZ) / 1000U;
+        return;
+    }
+    if (inst->mech_op_hold_left > 0U)
+    {
+        inst->mech_op_hold_left--;
+        return;
+    }
+
+    {
+        const step_response_config_t cfg = {
+            .type = STEP_TYPE_MECHANICAL,
+            .base = inst->motion.current_setpoint_mA,
+            .step = inst->mech_op_step_mA,
+            .decimation = MECH_OP_DECIMATION,
+            .pretrigger = MECH_OP_PRETRIGGER,
+            .samples = MECH_OP_SAMPLES,
+            .settle_ms = 0U,
+            .op_setpoint_mdeg = inst->mech_op_setpoint_mdeg,
+        };
+
+        inst->mech_op_holding = false;
+        if (!STEP_RESPONSE_START(&inst->step, &cfg, &sensors))
+        {
+            inst->mech_op_failed = true;
+        }
+    }
+}
+
+/* SYSID: Positions-/Drehzahlregler je Motion-Sample, Anregung addieren. */
+static void step_motion_task(void *context, uint32_t sequence, uint32_t missed)
+{
+    step_response_application_t *inst = (step_response_application_t *)context;
+    const sensor_data_t sensors = SENSOR_CONTROLLER_GET_DATA(&inst->sensor);
+    int32_t command_mA;
+
+    if ((inst->state == SR_APP_MEASURING) && inst->mech_op_mode)
+    {
+        mech_op_motion(inst, sequence, missed);
+        return;
+    }
+    if ((inst->state != SR_APP_MEASURING) || !inst->sysid_mode ||
+        !SYSID_IS_ACTIVE(&inst->sysid))
+    {
+        return;
+    }
+    if ((missed != 0U) || (sensors.motion_sample_sequence != sequence) ||
+        !MOTION_CONTROLLER_UPDATE(&inst->motion, &sensors))
+    {
+        SYSID_ABORT(&inst->sysid, SYSID_ABORT_SENSOR);
+        return;
+    }
+
+    command_mA = SYSID_UPDATE(&inst->sysid, &sensors, inst->motion.current_setpoint_mA,
+                              SENSOR_CONTROLLER_GET_RAW_ANGLE_MDEG(&inst->sensor),
+                              inst->motion.position_setpoint_mdeg ==
+                                  inst->motion.position_target_mdeg);
+    if (!SYSID_IS_ACTIVE(&inst->sysid))
+    {
+        return;     /* fertig oder abgebrochen: update_measuring schaltet ab */
+    }
+
+    SUPERVISOR_CONTROLLER_SET_POSITION_SETPOINT(&inst->supervisor,
+                                                inst->motion.position_setpoint_mdeg);
+    CURRENT_CONTROLLER_SET_CURRENT_INT_32(&inst->current, command_mA);
+    CURRENT_CONTROLLER_ENABLE(&inst->current, true);
 }
 
 static void step_record_loop_time(step_response_application_t *inst,
@@ -133,7 +241,7 @@ static void step_record_loop_time(step_response_application_t *inst,
 
 static void reply(const char *text)
 {
-    SERIAL_TELEMETRY_WRITE_STRING(text);
+    COMM_WRITE_STRING(text);
 }
 
 static void reply_formatted(char *text, size_t capacity, int length)
@@ -198,17 +306,19 @@ static bool start_measurement(step_response_application_t *inst,
     }
 
     /* Telemetrie pausieren: UART frei fuer die Datenausgabe. */
-    inst->stream_after_step = SERIAL_TELEMETRY_IS_STREAMING();
-    SERIAL_TELEMETRY_SET_STREAMING(false);
+    inst->stream_after_step = COMM_IS_STREAMING();
+    COMM_SET_STREAMING(false);
 
     if (!STEP_RESPONSE_START(&inst->step, cfg, &sensors))
     {
         bridge_off(inst);
-        SERIAL_TELEMETRY_SET_STREAMING(inst->stream_after_step);
+        COMM_SET_STREAMING(inst->stream_after_step);
         reply("#ERR could not enable current controller\r\n");
         return false;
     }
 
+    inst->sysid_mode = false;
+    inst->mech_op_mode = false;
     inst->state = SR_APP_MEASURING;
     reply_formatted(text, sizeof(text),
                     snprintf(text, sizeof(text),
@@ -219,37 +329,128 @@ static bool start_measurement(step_response_application_t *inst,
     return true;
 }
 
-#ifdef STEP_AUTO_STEP_LIST
+/* Startet MECH_OP aus IDLE: Arbeitspunkt anfahren und halten, der Sprung
+ * folgt im Motion-Task (mech_op_motion). Fehler als "#ERR ...". */
+static bool start_mech_op(step_response_application_t *inst, int32_t setpoint_mdeg, int32_t step_mA)
+{
+    char text[REPLY_CAPACITY];
+    const sensor_data_t sensors = SENSOR_CONTROLLER_GET_DATA(&inst->sensor);
+
+    if ((step_mA == 0) || (abs_i32(step_mA) > MECH_OP_MAX_STEP_MA) ||
+        (setpoint_mdeg <= SUPERVISOR_MIN_ANGLE_MDEG) || (setpoint_mdeg >= SUPERVISOR_MAX_ANGLE_MDEG))
+    {
+        reply("#ERR MECH_OP step must be 1..MECH_OP_MAX_STEP_MA, setpoint inside supervisor band\r\n");
+        return false;
+    }
+    if (SUPERVISOR_CONTROLLER_IS_TRIPPED(&inst->supervisor) || !sensors_ready(&sensors))
+    {
+        reply("#ERR supervisor tripped or sensors not ready\r\n");
+        return false;
+    }
+    if (!MOTION_CONTROLLER_INIT(&inst->motion))
+    {
+        reply("#ERR could not start MECH_OP\r\n");
+        return false;
+    }
+    MOTION_CONTROLLER_SET_POSITION_SETPOINT(&inst->motion, setpoint_mdeg);
+    CURRENT_CONTROLLER_SET_OPEN_LOOP(&inst->current, false, 0);
+    CURRENT_CONTROLLER_SET_CURRENT_INT_32(&inst->current, 0);
+
+    inst->mech_op_setpoint_mdeg = setpoint_mdeg;
+    inst->mech_op_step_mA = step_mA;
+    inst->mech_op_hold_left = (MECH_OP_HOLD_MS * SENSOR_CONTROLLER_MOTION_SAMPLE_RATE_HZ) / 1000U;
+    inst->mech_op_failed = false;
+    inst->mech_op_holding = true;
+    inst->mech_op_mode = true;
+    inst->sysid_mode = false;
+
+    inst->stream_after_step = COMM_IS_STREAMING();
+    COMM_SET_STREAMING(false);
+    inst->state = SR_APP_MEASURING;
+    reply_formatted(text, sizeof(text),
+                    snprintf(text, sizeof(text), "#OK MECH_OP setpoint=%ld step=%ld hold_ms=%lu\r\n",
+                             (long)setpoint_mdeg, (long)step_mA, (unsigned long)MECH_OP_HOLD_MS));
+    return true;
+}
+
+/* Startet eine SYSID-Messung aus IDLE; Fehler als "#ERR ...". */
+static bool start_sysid(step_response_application_t *inst, const sysid_config_t *cfg)
+{
+    char text[REPLY_CAPACITY];
+    const char *error = SYSID_VALIDATE(&inst->sysid, cfg);
+    const sensor_data_t sensors = SENSOR_CONTROLLER_GET_DATA(&inst->sensor);
+
+    if (error != NULL)
+    {
+        reply_formatted(text, sizeof(text), snprintf(text, sizeof(text), "#ERR %s\r\n", error));
+        return false;
+    }
+    if (SUPERVISOR_CONTROLLER_IS_TRIPPED(&inst->supervisor) || !sensors_ready(&sensors))
+    {
+        reply("#ERR supervisor tripped or sensors not ready\r\n");
+        return false;
+    }
+    if (!MOTION_CONTROLLER_INIT(&inst->motion) || !SYSID_START(&inst->sysid, cfg, &sensors))
+    {
+        reply("#ERR could not start SYSID\r\n");
+        return false;
+    }
+
+    /* Regler frisch; der Sollwert wird vom Istwinkel aus gerampt. */
+    MOTION_CONTROLLER_SET_POSITION_SETPOINT(&inst->motion, cfg->setpoint_mdeg);
+    inst->sysid.position_kp_q16 = inst->motion.position_pi.kp;
+    inst->sysid.position_ki_q16 = inst->motion.position_pi.ki;
+    inst->sysid.speed_kp_q16 = inst->motion.speed_pi.kp;
+    inst->sysid.speed_ki_q16 = inst->motion.speed_pi.ki;
+    /* Haltestrom-Kennlinie am Arbeitspunkt (motion_controller.c). */
+    inst->sysid.feedforward_mA = MOTION_CONTROLLER_HOLD_CURRENT_MA(cfg->setpoint_mdeg);
+
+    CURRENT_CONTROLLER_SET_OPEN_LOOP(&inst->current, false, 0);
+    CURRENT_CONTROLLER_SET_CURRENT_INT_32(&inst->current, 0);
+
+    inst->stream_after_step = COMM_IS_STREAMING();
+    COMM_SET_STREAMING(false);
+    inst->sysid_mode = true;
+    inst->mech_op_mode = false;
+    inst->state = SR_APP_MEASURING;
+    reply_formatted(text, sizeof(text),
+                    snprintf(text, sizeof(text),
+                             "#OK SYSID setpoint=%ld amp=%ld periods=%lu hold_ms=%lu\r\n",
+                             (long)cfg->setpoint_mdeg, (long)cfg->amplitude_mA,
+                             (unsigned long)cfg->periods, (unsigned long)cfg->hold_ms));
+    return true;
+}
+
+#if STEP_AUTO_MECH_OP
+static const int32_t auto_mech_op_steps[] = MECH_OP_STEP_LIST;
+#define AUTO_STEP_COUNT ((uint32_t)(sizeof(auto_mech_op_steps) / sizeof(auto_mech_op_steps[0])))
+#define AUTO_HAS_LIST 1
+#elif STEP_AUTO_SYSID
+static const int32_t auto_sysid_setpoints[] = SYSID_AUTO_SETPOINT_LIST;
+#define AUTO_STEP_COUNT ((uint32_t)(sizeof(auto_sysid_setpoints) / sizeof(auto_sysid_setpoints[0])))
+#define AUTO_HAS_LIST 1
+#elif defined(STEP_AUTO_STEP_LIST)
 static const int32_t auto_step_list[] = STEP_AUTO_STEP_LIST;
 #define AUTO_STEP_COUNT ((uint32_t)(sizeof(auto_step_list) / sizeof(auto_step_list[0])))
-/* Pause zwischen den Messungen einer Reihe, auch bei STEP_AUTO_REPEAT_MS = 0. */
-#define AUTO_LIST_PAUSE_MS ((STEP_AUTO_REPEAT_MS > 0U) ? STEP_AUTO_REPEAT_MS : 3000U)
+#define AUTO_HAS_LIST 1
 #else
 #define AUTO_STEP_COUNT 1U
+#define AUTO_HAS_LIST 0
 #endif
-
-/* Sprunghoehe der naechsten Messung (index = bereits gestartete Messungen). */
-static int32_t auto_step_value(uint32_t index)
-{
-#ifdef STEP_AUTO_STEP_LIST
-    return auto_step_list[index % AUTO_STEP_COUNT];
-#else
-    (void)index;
-    return STEP_AUTO_STEP;
-#endif
-}
+/* Pause zwischen den Messungen einer Reihe, auch bei STEP_AUTO_REPEAT_MS = 0. */
+#define AUTO_LIST_PAUSE_MS ((STEP_AUTO_REPEAT_MS > 0U) ? STEP_AUTO_REPEAT_MS : 3000U)
 
 /* Nach dem Ende der Datenausgabe: naechste Messung einplanen, falls vorgesehen. */
 static void auto_after_measurement(step_response_application_t *inst)
 {
-#ifdef STEP_AUTO_STEP_LIST
+#if AUTO_HAS_LIST
     if (STEP_AUTO_LIST_LOOP || (inst->auto_runs < AUTO_STEP_COUNT))
     {
         auto_schedule(inst, AUTO_LIST_PAUSE_MS);
     }
     else
     {
-        reply("#AUTO done (step list complete, reset for a new series)\r\n");
+        reply("#AUTO done (list complete, reset for a new series)\r\n");
     }
 #else
     if (STEP_AUTO_REPEAT_MS > 0U)
@@ -259,9 +460,36 @@ static void auto_after_measurement(step_response_application_t *inst)
 #endif
 }
 
-/* Versuch aus step_response_config.h starten, wenn er faellig ist. */
-static void update_auto(step_response_application_t *inst)
+/* Startet die naechste automatische Messung; liefert false, wenn sie nicht
+ * startet. *invalid = true, wenn die Konfiguration selbst ungueltig ist. */
+static bool auto_start_next(step_response_application_t *inst, bool *invalid)
 {
+    char text[REPLY_CAPACITY];
+#if STEP_AUTO_MECH_OP
+    const int32_t step_mA = auto_mech_op_steps[inst->auto_runs % AUTO_STEP_COUNT];
+
+    reply_formatted(text, sizeof(text),
+                    snprintf(text, sizeof(text), "#AUTO run=%lu of %lu MECH_OP setpoint=%ld step=%ld\r\n",
+                             (unsigned long)(inst->auto_runs + 1U), (unsigned long)AUTO_STEP_COUNT,
+                             (long)MECH_OP_SETPOINT_MDEG, (long)step_mA));
+    *invalid = (step_mA == 0) || (abs_i32(step_mA) > MECH_OP_MAX_STEP_MA);
+    return start_mech_op(inst, MECH_OP_SETPOINT_MDEG, step_mA);
+#elif STEP_AUTO_SYSID
+    const sysid_config_t cfg = {
+        .setpoint_mdeg = auto_sysid_setpoints[inst->auto_runs % AUTO_STEP_COUNT],
+        .amplitude_mA = SYSID_AUTO_AMPLITUDE_MA,
+        .periods = SYSID_AUTO_PERIODS,
+        .hold_ms = SYSID_AUTO_HOLD_MS,
+        .max_deviation_mdeg = SYSID_AUTO_MAX_DEVIATION_MDEG,
+    };
+
+    reply_formatted(text, sizeof(text),
+                    snprintf(text, sizeof(text), "#AUTO run=%lu of %lu SYSID setpoint=%ld\r\n",
+                             (unsigned long)(inst->auto_runs + 1U),
+                             (unsigned long)AUTO_STEP_COUNT, (long)cfg.setpoint_mdeg));
+    *invalid = (SYSID_VALIDATE(&inst->sysid, &cfg) != NULL);
+    return start_sysid(inst, &cfg);
+#else
     step_response_config_t cfg = {
         .type = STEP_AUTO_TYPE,
         .base = STEP_AUTO_BASE,
@@ -271,7 +499,22 @@ static void update_auto(step_response_application_t *inst)
         .samples = STEP_AUTO_SAMPLES,
         .settle_ms = STEP_AUTO_SETTLE_MS,
     };
-    char text[REPLY_CAPACITY];
+#ifdef STEP_AUTO_STEP_LIST
+    cfg.step = auto_step_list[inst->auto_runs % AUTO_STEP_COUNT];
+#endif
+    reply_formatted(text, sizeof(text),
+                    snprintf(text, sizeof(text), "#AUTO run=%lu of %lu step=%ld\r\n",
+                             (unsigned long)(inst->auto_runs + 1U),
+                             (unsigned long)AUTO_STEP_COUNT, (long)cfg.step));
+    *invalid = (STEP_RESPONSE_VALIDATE(&cfg) != NULL);
+    return start_measurement(inst, &cfg);
+#endif
+}
+
+/* Versuch aus step_response_config.h starten, wenn er faellig ist. */
+static void update_auto(step_response_application_t *inst)
+{
+    bool invalid = false;
 
     if (!inst->auto_pending || ((int32_t)(HAL_GetTick() - inst->auto_due_tick) < 0))
     {
@@ -279,14 +522,7 @@ static void update_auto(step_response_application_t *inst)
     }
 
     inst->auto_pending = false;
-    cfg.step = auto_step_value(inst->auto_runs);
-    reply_formatted(text, sizeof(text),
-                    snprintf(text, sizeof(text), "#AUTO run=%lu of %lu step=%ld\r\n",
-                             (unsigned long)(inst->auto_runs + 1U),
-                             (unsigned long)AUTO_STEP_COUNT,
-                             (long)cfg.step));
-
-    if (start_measurement(inst, &cfg))
+    if (auto_start_next(inst, &invalid))
     {
         inst->auto_runs++;
         return;
@@ -294,7 +530,7 @@ static void update_auto(step_response_application_t *inst)
 
     /* Ungueltige Konfiguration: diesen Eintrag ueberspringen. Sensoren/
      * Supervisor nicht bereit: denselben Eintrag spaeter erneut versuchen. */
-    if (STEP_RESPONSE_VALIDATE(&cfg) != NULL)
+    if (invalid)
     {
         inst->auto_runs++;
         auto_after_measurement(inst);
@@ -348,9 +584,67 @@ static void update_idle(step_response_application_t *inst)
     update_auto(inst);
 }
 
+static void update_measuring_sysid(step_response_application_t *inst, const sensor_data_t *sensors)
+{
+    if (SYSID_IS_ACTIVE(&inst->sysid))
+    {
+        if (SUPERVISOR_CONTROLLER_IS_TRIPPED(&inst->supervisor))
+        {
+            SYSID_ABORT(&inst->sysid, SYSID_ABORT_SUPERVISOR);
+        }
+        else if (!sensors_ready(sensors))
+        {
+            SYSID_ABORT(&inst->sysid, SYSID_ABORT_SENSOR);
+        }
+        else
+        {
+            return;
+        }
+    }
+    if (!SYSID_IS_FINISHED(&inst->sysid))
+    {
+        return;
+    }
+
+    /* Messung beendet: Bruecke aus, Daten ausgeben, danach IDLE. */
+    bridge_off(inst);
+    if (!SYSID_DUMP(&inst->sysid))
+    {
+        inst->state = SR_APP_ERROR;
+        return;
+    }
+    inst->state = SR_APP_DUMPING;
+}
+
 static void update_measuring(step_response_application_t *inst)
 {
     const sensor_data_t sensors = SENSOR_CONTROLLER_GET_DATA(&inst->sensor);
+
+    if (inst->sysid_mode)
+    {
+        update_measuring_sysid(inst, &sensors);
+        return;
+    }
+
+    if (inst->mech_op_mode && (inst->mech_op_holding || inst->mech_op_failed))
+    {
+        if (inst->mech_op_holding)
+        {
+            if (!SUPERVISOR_CONTROLLER_IS_TRIPPED(&inst->supervisor) && sensors_ready(&sensors))
+            {
+                return;     /* Arbeitspunkt wird angefahren bzw. gehalten */
+            }
+            inst->mech_op_holding = false;
+        }
+        /* Abbruch vor dem Sprung: keine Daten, Bruecke aus, naechste Messung. */
+        bridge_off(inst);
+        inst->mech_op_failed = false;
+        COMM_SET_STREAMING(inst->stream_after_step);
+        reply("#ERR MECH_OP aborted before the step (supervisor, sensor or deadline)\r\n");
+        inst->state = SR_APP_IDLE;
+        auto_after_measurement(inst);
+        return;
+    }
 
     if (STEP_RESPONSE_IS_ACTIVE(&inst->step))
     {
@@ -361,6 +655,12 @@ static void update_measuring(step_response_application_t *inst)
         else if (!sensors_ready(&sensors))
         {
             STEP_RESPONSE_ABORT(&inst->step, STEP_ABORT_SENSOR);
+        }
+        else if (inst->mech_op_mode &&
+                 (abs_i32(sensors.angle_mdeg - inst->mech_op_setpoint_mdeg) > MECH_OP_MAX_DEVIATION_MDEG))
+        {
+            /* Lageregelung ist aus: Wippe laeuft weg, Strom 0 (Daten bleiben). */
+            STEP_RESPONSE_ABORT(&inst->step, STEP_ABORT_ANGLE);
         }
         else
         {
@@ -432,6 +732,8 @@ static void command_help(void)
           "#  STEP VOLT <base_duty> <step_duty> [decim=1] [pre=100] [samples=1500] [settle_ms=100]\r\n"
           "#  STEP CUR  <base_mA> <step_mA>     [decim=1] [pre=100] [samples=1500] [settle_ms=100]\r\n"
           "#  STEP MECH <base_mA> <step_mA>     [decim=20] [pre=100] [samples=1500] [settle_ms=1000]\r\n"
+          "#  SYSID <setpoint_mdeg> <amp_mA> [periods=5] [hold_ms=3000] [max_dev_mdeg=10000]\r\n"
+          "#  MECHOP <step_mA> [setpoint_mdeg=46000]   current step at the operating point, 10 kHz\r\n"
           "#  ABORT                      stop measurement, recorded data is still sent\r\n"
           "#  RESET                      clear supervisor trip (ERROR -> IDLE)\r\n"
           "#  STREAM ON|OFF              cyclic CSV telemetry\r\n");
@@ -494,6 +796,7 @@ static void command_step(step_response_application_t *inst, char **argv, uint32_
     }
     cfg.pretrigger = 100U;
     cfg.samples = STEP_RESPONSE_MAX_SAMPLES;
+    cfg.op_setpoint_mdeg = 0;
 
     if (!parse_i32(argv[2], &cfg.base) || !parse_i32(argv[3], &cfg.step) ||
         ((argc > 4U) && !parse_u32(argv[4], &cfg.decimation)) ||
@@ -506,6 +809,37 @@ static void command_step(step_response_application_t *inst, char **argv, uint32_
     }
 
     (void)start_measurement(inst, &cfg);
+}
+
+static void command_sysid(step_response_application_t *inst, char **argv, uint32_t argc)
+{
+    sysid_config_t cfg = {
+        .setpoint_mdeg = 0,
+        .amplitude_mA = SYSID_AUTO_AMPLITUDE_MA,
+        .periods = SYSID_AUTO_PERIODS,
+        .hold_ms = SYSID_AUTO_HOLD_MS,
+        .max_deviation_mdeg = SYSID_AUTO_MAX_DEVIATION_MDEG,
+    };
+
+    if (inst->state != SR_APP_IDLE)
+    {
+        reply("#ERR SYSID only in IDLE\r\n");
+        return;
+    }
+    if (argc < 3U)
+    {
+        reply("#ERR SYSID <setpoint_mdeg> <amp_mA> [periods] [hold_ms] [max_dev_mdeg]\r\n");
+        return;
+    }
+    if (!parse_i32(argv[1], &cfg.setpoint_mdeg) || !parse_i32(argv[2], &cfg.amplitude_mA) ||
+        ((argc > 3U) && !parse_u32(argv[3], &cfg.periods)) ||
+        ((argc > 4U) && !parse_u32(argv[4], &cfg.hold_ms)) ||
+        ((argc > 5U) && !parse_i32(argv[5], &cfg.max_deviation_mdeg)))
+    {
+        reply("#ERR invalid number\r\n");
+        return;
+    }
+    (void)start_sysid(inst, &cfg);
 }
 
 static void execute_command(step_response_application_t *inst, char *line)
@@ -553,11 +887,48 @@ static void execute_command(step_response_application_t *inst, char *line)
     {
         command_step(inst, argv, argc);
     }
+    else if (strcmp(argv[0], "SYSID") == 0)
+    {
+        command_sysid(inst, argv, argc);
+    }
+    else if (strcmp(argv[0], "MECHOP") == 0)
+    {
+        int32_t step_mA = 0;
+        int32_t setpoint_mdeg = MECH_OP_SETPOINT_MDEG;
+
+        if (inst->state != SR_APP_IDLE)
+        {
+            reply("#ERR MECHOP only in IDLE\r\n");
+        }
+        else if ((argc < 2U) || !parse_i32(argv[1], &step_mA) ||
+                 ((argc > 2U) && !parse_i32(argv[2], &setpoint_mdeg)))
+        {
+            reply("#ERR MECHOP <step_mA> [setpoint_mdeg]\r\n");
+        }
+        else
+        {
+            (void)start_mech_op(inst, setpoint_mdeg, step_mA);
+        }
+    }
     else if (strcmp(argv[0], "ABORT") == 0)
     {
         if (inst->state == SR_APP_MEASURING)
         {
-            STEP_RESPONSE_ABORT(&inst->step, STEP_ABORT_USER);
+            if (inst->sysid_mode)
+            {
+                SYSID_ABORT(&inst->sysid, SYSID_ABORT_USER);
+            }
+            else if (inst->mech_op_mode && inst->mech_op_holding)
+            {
+                /* Motion-Task und update_measuring laufen im selben
+                 * Vordergrund; der Abbruch wird dort ausgefuehrt. */
+                inst->mech_op_holding = false;
+                inst->mech_op_failed = true;
+            }
+            else
+            {
+                STEP_RESPONSE_ABORT(&inst->step, STEP_ABORT_USER);
+            }
             reply("#OK ABORT\r\n");
         }
         else
@@ -572,6 +943,8 @@ static void execute_command(step_response_application_t *inst, char *line)
             bridge_off(inst);
             inst->supervisor_missed_ack = inst->scheduler.tasks[STEP_TASK_SUPERVISOR].missed_deadlines;
             inst->supervisor_wcet_ack = inst->scheduler.tasks[STEP_TASK_SUPERVISOR].wcet_overruns;
+            inst->motion_missed_ack = inst->scheduler.tasks[STEP_TASK_MOTION].missed_deadlines;
+            inst->motion_wcet_ack = inst->scheduler.tasks[STEP_TASK_MOTION].wcet_overruns;
             inst->state = SR_APP_IDLE;
             reply("#OK RESET\r\n");
         }
@@ -590,7 +963,7 @@ static void execute_command(step_response_application_t *inst, char *line)
         }
         else
         {
-            SERIAL_TELEMETRY_SET_STREAMING(on);
+            COMM_SET_STREAMING(on);
         }
         reply(on ? "#OK STREAM ON\r\n" : "#OK STREAM OFF\r\n");
     }
@@ -604,7 +977,9 @@ static void process_commands(step_response_application_t *inst)
 {
     char line[COMMAND_LINE_CAPACITY];
 
-    while (SERIAL_TELEMETRY_READ_LINE(line, sizeof(line)))
+    COMM_CONFIG_SERVICE_PROCESS(NULL);
+
+    while (COMM_READ_LINE(line, sizeof(line)))
     {
         /* Waehrend des Anlaufs keine Kommandos annehmen. */
         if (inst->state == SR_APP_INITIATED)
@@ -635,8 +1010,11 @@ bool STEP_RESPONSE_APPLICATION_INIT(step_response_application_t *inst, I2C_Handl
     inst->foreground_loop_overruns = 0U;
     inst->supervisor_missed_ack = 0U;
     inst->supervisor_wcet_ack = 0U;
+    inst->motion_missed_ack = 0U;
+    inst->motion_wcet_ack = 0U;
+    inst->sysid_mode = false;
     inst->stream_after_step = true;
-    memset(&inst->motion_unused, 0, sizeof(inst->motion_unused));
+    memset(&inst->motion, 0, sizeof(inst->motion));
 
     CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
     DWT->CYCCNT = 0U;
@@ -658,8 +1036,17 @@ bool STEP_RESPONSE_APPLICATION_INIT(step_response_application_t *inst, I2C_Handl
     CURRENT_CONTROLLER_BIND_SENSOR(&inst->current, &inst->sensor);
     CURRENT_CONTROLLER_BIND_SUPERVISOR(&inst->current, &inst->supervisor);
     STEP_RESPONSE_INIT(&inst->step, &inst->current);
+    SYSID_INIT(&inst->sysid);
+    if (!MOTION_CONTROLLER_INIT(&inst->motion))
+    {
+        return false;
+    }
 
-    SERIAL_TELEMETRY_INIT();
+    if (!COMM_INIT())
+    {
+        Error_Handler(ERROR_UART_INIT);
+        return false;
+    }
 
     inst->startup_tick = HAL_GetTick();
     inst->startup_report_tick = inst->startup_tick;
@@ -682,6 +1069,18 @@ bool STEP_RESPONSE_APPLICATION_INIT(step_response_application_t *inst, I2C_Handl
             .wcet_budget_ticks = SUPERVISOR_WCET_BUDGET_TICKS,
             .initial_sequence = 0U,
         };
+        const task_scheduler_task_config_t motion_task = {
+            .run = step_motion_task,
+            .context = inst,
+            .trigger = TASK_SCHEDULER_EVENT,
+            .execution_context = TASK_SCHEDULER_CONTEXT_FOREGROUND,
+            .priority = TASK_SCHEDULER_PRIORITY_CONTROL,
+            .input_rate_hz = SENSOR_CONTROLLER_MOTION_SAMPLE_RATE_HZ,
+            .period_ticks = 0U,
+            .response_deadline_ticks = MOTION_RESPONSE_DEADLINE_TICKS,
+            .wcet_budget_ticks = MOTION_WCET_BUDGET_TICKS,
+            .initial_sequence = inst->sensor.data.motion_sample_sequence,
+        };
         const task_scheduler_task_config_t telemetry_task = {
             .run = step_telemetry_task,
             .context = inst,
@@ -696,6 +1095,7 @@ bool STEP_RESPONSE_APPLICATION_INIT(step_response_application_t *inst, I2C_Handl
         };
 
         if ((TASK_SCHEDULER_REGISTER(&inst->scheduler, &supervisor_task, DWT->CYCCNT) != TASK_SCHEDULER_OK) ||
+            (TASK_SCHEDULER_REGISTER(&inst->scheduler, &motion_task, DWT->CYCCNT) != TASK_SCHEDULER_OK) ||
             (TASK_SCHEDULER_REGISTER(&inst->scheduler, &telemetry_task, DWT->CYCCNT) != TASK_SCHEDULER_OK))
         {
             Error_Handler(ERROR_CONTROLLER_INIT);
@@ -705,6 +1105,7 @@ bool STEP_RESPONSE_APPLICATION_INIT(step_response_application_t *inst, I2C_Handl
 
     ADC_Acquisition_Start();
     Motor_PWM_Start();
+    inst->scheduled_motion_sequence = inst->sensor.data.motion_sample_sequence;
     inst->initialized = true;
 
     return true;
@@ -721,9 +1122,18 @@ void STEP_RESPONSE_APPLICATION_UPDATE(step_response_application_t *inst)
 
     loop_start = DWT->CYCCNT;
     SENSOR_CONTROLLER_UPDATE(&inst->sensor);
+    if (inst->sensor.data.motion_sample_sequence != inst->scheduled_motion_sequence)
+    {
+        inst->scheduled_motion_sequence = inst->sensor.data.motion_sample_sequence;
+        (void)TASK_SCHEDULER_NOTIFY_EVENT_ISR(&inst->scheduler, STEP_TASK_MOTION,
+                                             inst->scheduled_motion_sequence,
+                                             inst->sensor.data.adc_sample_timestamp);
+    }
     (void)TASK_SCHEDULER_RUN_ONE(&inst->scheduler, DWT->CYCCNT);
     if ((inst->scheduler.tasks[STEP_TASK_SUPERVISOR].missed_deadlines != inst->supervisor_missed_ack) ||
-        (inst->scheduler.tasks[STEP_TASK_SUPERVISOR].wcet_overruns != inst->supervisor_wcet_ack))
+        (inst->scheduler.tasks[STEP_TASK_SUPERVISOR].wcet_overruns != inst->supervisor_wcet_ack) ||
+        (inst->scheduler.tasks[STEP_TASK_MOTION].missed_deadlines != inst->motion_missed_ack) ||
+        (inst->scheduler.tasks[STEP_TASK_MOTION].wcet_overruns != inst->motion_wcet_ack))
     {
         bridge_off(inst);
         inst->state = SR_APP_ERROR;

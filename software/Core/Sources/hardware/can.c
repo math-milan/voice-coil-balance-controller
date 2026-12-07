@@ -32,6 +32,8 @@ CAN_HandleTypeDef hcan1;
 static bool              can_initialized = false;
 static Can_RxCallback_t  rx_callback     = NULL;
 static void             *rx_context      = NULL;
+static Can_TxCallback_t  tx_callback     = NULL;
+static void             *tx_context      = NULL;
 static volatile uint32_t can_error_count = 0U;
 static volatile bool     can_rx_overrun  = false;
 
@@ -48,6 +50,9 @@ static volatile bool     can_rx_overrun  = false;
 #define CAN_RX_FIFO_ITS (CAN_IT_RX_FIFO0_MSG_PENDING | CAN_IT_RX_FIFO1_MSG_PENDING)
 
 /* Fehler- und Ueberlaufmeldungen. Dauerhaft aktiv. */
+/* Sendemailbox frei: dauerhaft aktiv, ruft ggf. den Sende-Callback. */
+#define CAN_TX_ITS      (CAN_IT_TX_MAILBOX_EMPTY)
+
 #define CAN_ERROR_ITS   (CAN_IT_ERROR_WARNING | CAN_IT_ERROR_PASSIVE | \
                          CAN_IT_BUSOFF | CAN_IT_LAST_ERROR_CODE | CAN_IT_ERROR)
 
@@ -171,7 +176,7 @@ Can_Status_t Can_Start(void)
     {
         status = CAN_ERR_HAL_START;
     }
-    else if (HAL_CAN_ActivateNotification(&hcan1, CAN_ERROR_ITS) != HAL_OK)
+    else if (HAL_CAN_ActivateNotification(&hcan1, CAN_ERROR_ITS | CAN_TX_ITS) != HAL_OK)
     {
         status = CAN_ERR_HAL_START;
     }
@@ -199,7 +204,7 @@ Can_Status_t Can_Stop(void)
     }
     else
     {
-        (void)HAL_CAN_DeactivateNotification(&hcan1, CAN_RX_FIFO_ITS | CAN_ERROR_ITS);
+        (void)HAL_CAN_DeactivateNotification(&hcan1, CAN_RX_FIFO_ITS | CAN_ERROR_ITS | CAN_TX_ITS);
 
         HAL_NVIC_DisableIRQ(USB_HP_CAN1_TX_IRQn);
         HAL_NVIC_DisableIRQ(USB_LP_CAN1_RX0_IRQn);
@@ -380,6 +385,13 @@ void Can_SetRxCallback(Can_RxCallback_t callback, void *context)
     can_set_fifo_notification(callback != NULL);
 }
 
+void Can_SetTxCallback(Can_TxCallback_t callback, void *context)
+{
+    tx_callback = NULL;     /* nie ein halb gesetztes Paar sehen */
+    tx_context  = context;
+    tx_callback = callback;
+}
+
 /* ========================================================================== */
 /* 8. Bus- und Fehlerstatus                                                   */
 /* ========================================================================== */
@@ -513,6 +525,22 @@ void HAL_CAN_RxFifo1MsgPendingCallback(CAN_HandleTypeDef *hcan)
         }
     }
 }
+
+/* Sendemailbox frei (Erfolg oder Abbruch): Sende-Callback benachrichtigen. */
+static void can_tx_mailbox_free(CAN_HandleTypeDef *hcan)
+{
+    if ((hcan->Instance == CAN1) && (tx_callback != NULL))
+    {
+        tx_callback(tx_context);
+    }
+}
+
+void HAL_CAN_TxMailbox0CompleteCallback(CAN_HandleTypeDef *hcan) { can_tx_mailbox_free(hcan); }
+void HAL_CAN_TxMailbox1CompleteCallback(CAN_HandleTypeDef *hcan) { can_tx_mailbox_free(hcan); }
+void HAL_CAN_TxMailbox2CompleteCallback(CAN_HandleTypeDef *hcan) { can_tx_mailbox_free(hcan); }
+void HAL_CAN_TxMailbox0AbortCallback(CAN_HandleTypeDef *hcan)    { can_tx_mailbox_free(hcan); }
+void HAL_CAN_TxMailbox1AbortCallback(CAN_HandleTypeDef *hcan)    { can_tx_mailbox_free(hcan); }
+void HAL_CAN_TxMailbox2AbortCallback(CAN_HandleTypeDef *hcan)    { can_tx_mailbox_free(hcan); }
 
 /* Fehler-/Ueberlauf-Callback. Zaehlt Ereignisse und merkt sich FIFO-Ueber-
  * laeufe, damit Can_GetBusStatus() sie melden kann. */

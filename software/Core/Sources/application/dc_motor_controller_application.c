@@ -1,4 +1,11 @@
-#include "application/motor_controller_application.h"
+/*
+ * VORLAGE DC-Motor-Controller.
+ * Abgeleitet aus voice_coil_controller_application.c. Struktur (Zustandsautomat,
+ * Task-Scheduler, Supervisor, Stromregler-Kaskade) ist uebernommen; alle
+ * tauchspulenspezifischen Teile (Wippen-Positionsregler, Winkelsensor) sind
+ * entfernt und durch TODO-Platzhalter ersetzt.
+ */
+#include "application/dc_motor_controller_application.h"
 
 #include <stddef.h>
 
@@ -6,9 +13,10 @@
 #include "hardware/adc_acquisition.h"
 #include "hardware/led.h"
 #include "hardware/pwm.h"
-#include "hardware/serial_telemetry.h"
+#include "comm/comm.h"
+#include "controllers/comm_config_service.h"
 
-#define MOTION_INITIAL_POSITION_SETPOINT_MDEG 46000
+#define DC_INITIAL_SPEED_SETPOINT 0 /* TODO: Einheit/Startwert */
 #define SENSOR_STARTUP_TIMEOUT_MS 1000U
 #define SCHEDULER_CLOCK_HZ 72000000U
 #define MOTION_RESPONSE_DEADLINE_TICKS (SCHEDULER_CLOCK_HZ / SENSOR_CONTROLLER_MOTION_SAMPLE_RATE_HZ)
@@ -19,36 +27,36 @@
 
 enum
 {
-    MOTOR_TASK_SUPERVISOR = 0U,
-    MOTOR_TASK_MOTION,
-    MOTOR_TASK_TELEMETRY
+    DC_TASK_SUPERVISOR = 0U,
+    DC_TASK_MOTION,
+    DC_TASK_TELEMETRY
 };
 
-static void motor_controller_update_uninitiated(motor_controller_application_t *inst);
-static void motor_controller_update_initiated(motor_controller_application_t *inst);
-static void motor_controller_update_ready(motor_controller_application_t *inst);
-static void motor_controller_update_run(motor_controller_application_t *inst);
-static void motor_controller_update_error(motor_controller_application_t *inst);
-static void motor_controller_disable(motor_controller_application_t *inst);
-static bool motor_controller_sensors_ready(const sensor_data_t *sensors);
+static void dc_motor_update_uninitiated(dc_motor_controller_application_t *inst);
+static void dc_motor_update_initiated(dc_motor_controller_application_t *inst);
+static void dc_motor_update_ready(dc_motor_controller_application_t *inst);
+static void dc_motor_update_run(dc_motor_controller_application_t *inst);
+static void dc_motor_update_error(dc_motor_controller_application_t *inst);
+static void dc_motor_disable(dc_motor_controller_application_t *inst);
+static bool dc_motor_sensors_ready(const sensor_data_t *sensors);
 static uint32_t scheduler_clock(void *context);
-static void motor_supervisor_task(void *context, uint32_t sequence, uint32_t missed);
-static void motor_motion_task(void *context, uint32_t sequence, uint32_t missed);
-static void motor_telemetry_task(void *context, uint32_t sequence, uint32_t missed);
-static void motor_record_loop_time(motor_controller_application_t *inst,
+static void dc_supervisor_task(void *context, uint32_t sequence, uint32_t missed);
+static void dc_motion_task(void *context, uint32_t sequence, uint32_t missed);
+static void dc_telemetry_task(void *context, uint32_t sequence, uint32_t missed);
+static void dc_record_loop_time(dc_motor_controller_application_t *inst,
                                    uint32_t loop_start);
 
-typedef void (*state_maschine_update_t)(motor_controller_application_t *);
+typedef void (*state_maschine_update_t)(dc_motor_controller_application_t *);
 
 static state_maschine_update_t state_maschine_update_func[5] = {
-    &motor_controller_update_uninitiated,
-    &motor_controller_update_initiated,
-    &motor_controller_update_ready,
-    &motor_controller_update_run,
-    &motor_controller_update_error
+    &dc_motor_update_uninitiated,
+    &dc_motor_update_initiated,
+    &dc_motor_update_ready,
+    &dc_motor_update_run,
+    &dc_motor_update_error
 };
 
-static void motor_controller_disable(motor_controller_application_t *inst)
+static void dc_motor_disable(dc_motor_controller_application_t *inst)
 {
     CURRENT_CONTROLLER_SET_CURRENT_INT_32(&inst->current, 0);
     CURRENT_CONTROLLER_ENABLE(&inst->current, false);
@@ -56,9 +64,10 @@ static void motor_controller_disable(motor_controller_application_t *inst)
     Set_HalfBridge2_Duty(0U);
 }
 
-static bool motor_controller_sensors_ready(const sensor_data_t *sensors)
+static bool dc_motor_sensors_ready(const sensor_data_t *sensors)
 {
-    return sensors->angle_valid && sensors->encoder1_valid && sensors->current_valid && sensors->vbus_valid &&
+    /* DC-Motor: Winkelsensor der Wippe nicht noetig. TODO: pruefen */
+    return sensors->encoder1_valid && sensors->current_valid && sensors->vbus_valid &&
            sensors->mosfet_temperature_valid;
 }
 
@@ -68,61 +77,66 @@ static uint32_t scheduler_clock(void *context)
     return DWT->CYCCNT;
 }
 
-static void motor_supervisor_task(void *context, uint32_t sequence, uint32_t missed)
+static void dc_supervisor_task(void *context, uint32_t sequence, uint32_t missed)
 {
-    motor_controller_application_t *inst = (motor_controller_application_t *)context;
+    dc_motor_controller_application_t *inst = (dc_motor_controller_application_t *)context;
     const sensor_data_t sensors = SENSOR_CONTROLLER_GET_DATA(&inst->sensor);
     const uint32_t sample_age = DWT->CYCCNT - sensors.adc_sample_timestamp;
 
     (void)sequence;
     if (SUPERVISOR_CONTROLLER_UPDATE(&inst->supervisor, ((missed == 0U) && (sample_age < (2U * MOTION_RESPONSE_DEADLINE_TICKS))) ? &sensors : NULL))
     {
-        motor_controller_disable(inst);
-        inst->state = CTR_ERROR;
+        dc_motor_disable(inst);
+        inst->state = DC_CTR_ERROR;
     }
 }
 
-static void motor_motion_task(void *context, uint32_t sequence, uint32_t missed)
+static void dc_motion_task(void *context, uint32_t sequence, uint32_t missed)
 {
-    motor_controller_application_t *inst = (motor_controller_application_t *)context;
+    dc_motor_controller_application_t *inst = (dc_motor_controller_application_t *)context;
     const sensor_data_t sensors = SENSOR_CONTROLLER_GET_DATA(&inst->sensor);
 
     if (missed != 0U)
     {
-        motor_controller_disable(inst);
-        inst->state = CTR_ERROR;
+        dc_motor_disable(inst);
+        inst->state = DC_CTR_ERROR;
         return;
     }
-    if ((inst->state != CTR_RUN) ||
+    if ((inst->state != DC_CTR_RUN) ||
         (sensors.motion_sample_sequence != sequence) ||
-        !motor_controller_sensors_ready(&sensors))
+        !dc_motor_sensors_ready(&sensors))
     {
         return;
     }
 
     if (SUPERVISOR_CONTROLLER_IS_TRIPPED(&inst->supervisor) ||
-        !MOTION_CONTROLLER_UPDATE(&inst->motion, &sensors))
+        false /* TODO: Drehzahlregler-Update, true bei Fehler */)
     {
-        motor_controller_disable(inst);
-        inst->state = CTR_ERROR;
+        dc_motor_disable(inst);
+        inst->state = DC_CTR_ERROR;
         return;
     }
 
-    CURRENT_CONTROLLER_SET_CURRENT_INT_32(&inst->current, inst->motion.current_setpoint_mA);
+    /* TODO: Drehzahlregler: speed_setpoint + Encoder-Geschwindigkeit -> Stromsollwert.
+     * Platzhalter: Stromsollwert bleibt 0 mA. */
+    inst->current_setpoint_mA = 0;
+    CURRENT_CONTROLLER_SET_CURRENT_INT_32(&inst->current, inst->current_setpoint_mA);
     CURRENT_CONTROLLER_ENABLE(&inst->current, true);
 }
 
-static void motor_telemetry_task(void *context, uint32_t sequence, uint32_t missed)
+static void dc_telemetry_task(void *context, uint32_t sequence, uint32_t missed)
 {
-    motor_controller_application_t *inst = (motor_controller_application_t *)context;
+    dc_motor_controller_application_t *inst = (dc_motor_controller_application_t *)context;
 
     (void)sequence;
     (void)missed;
-    SERIAL_TELEMETRY_UPDATE(&inst->sensor.data, &inst->motion, &inst->current,
-                            &inst->supervisor);
+    /* Ohne Positions-/Drehzahlkaskade: motion == NULL, die Spalten sind 0.
+     * TODO: DC-spezifische Telemetriespalten (Drehzahlregler). */
+    COMM_TELEMETRY_UPDATE(&inst->sensor.data, NULL, &inst->current, &inst->supervisor);
+    COMM_CONFIG_SERVICE_PROCESS(NULL);   /* TODO: Config-Manager anbinden */
 }
 
-static void motor_record_loop_time(motor_controller_application_t *inst, uint32_t loop_start)
+static void dc_record_loop_time(dc_motor_controller_application_t *inst, uint32_t loop_start)
 {
     const uint32_t elapsed = DWT->CYCCNT - loop_start;
 
@@ -133,59 +147,59 @@ static void motor_record_loop_time(motor_controller_application_t *inst, uint32_
     if (elapsed > FOREGROUND_LOOP_BUDGET_TICKS)
     {
         inst->foreground_loop_overruns++;
-        motor_controller_disable(inst);
-        inst->state = CTR_ERROR;
+        dc_motor_disable(inst);
+        inst->state = DC_CTR_ERROR;
     }
 }
 
-static void motor_controller_update_uninitiated(motor_controller_application_t *inst)
+static void dc_motor_update_uninitiated(dc_motor_controller_application_t *inst)
 {
-    // motor_controller_disable(inst);
-    // inst->state = CTR_INITIATED;
+    // dc_motor_disable(inst);
+    // inst->state = DC_CTR_INITIATED;
 }
 
-static void motor_controller_update_initiated(motor_controller_application_t *inst)
+static void dc_motor_update_initiated(dc_motor_controller_application_t *inst)
 {
     const sensor_data_t sensors = SENSOR_CONTROLLER_GET_DATA(&inst->sensor);
 
-    if (CURRENT_CONTROLLER_IS_ZERO_CALIBRATION_COMPLETE(&inst->current) && motor_controller_sensors_ready(&sensors) && inst->sensor.data.angle_velocity_mdps == 0)
+    if (CURRENT_CONTROLLER_IS_ZERO_CALIBRATION_COMPLETE(&inst->current) && dc_motor_sensors_ready(&sensors))  /* TODO: Stillstand ueber Encoder pruefen */
     {
         SUPERVISOR_CONTROLLER_RESET(&inst->supervisor, &inst->sensor.data);
 
-        inst->state = CTR_READY;
+        inst->state = DC_CTR_READY;
         return;
     }
 
     if ((HAL_GetTick() - inst->startup_tick) >= SENSOR_STARTUP_TIMEOUT_MS)
     {
-        motor_controller_disable(inst);
-        inst->state = CTR_ERROR;
+        dc_motor_disable(inst);
+        inst->state = DC_CTR_ERROR;
         Error_Handler(ERROR_INIT_TIME_OUT);
     }
 }
 
-static void motor_controller_update_ready(motor_controller_application_t *inst)
+static void dc_motor_update_ready(dc_motor_controller_application_t *inst)
 {
-    inst->state = CTR_RUN;
+    inst->state = DC_CTR_RUN;
 }
 
-static void motor_controller_update_run(motor_controller_application_t *inst)
+static void dc_motor_update_run(dc_motor_controller_application_t *inst)
 {
     const sensor_data_t sensors = SENSOR_CONTROLLER_GET_DATA(&inst->sensor);
 
-    if (SUPERVISOR_CONTROLLER_IS_TRIPPED(&inst->supervisor) || !motor_controller_sensors_ready(&sensors))
+    if (SUPERVISOR_CONTROLLER_IS_TRIPPED(&inst->supervisor) || !dc_motor_sensors_ready(&sensors))
     {
-        motor_controller_disable(inst);
-        inst->state = CTR_ERROR;
+        dc_motor_disable(inst);
+        inst->state = DC_CTR_ERROR;
     }
 }
 
-static void motor_controller_update_error(motor_controller_application_t *inst)
+static void dc_motor_update_error(dc_motor_controller_application_t *inst)
 {
-    motor_controller_disable(inst);
+    dc_motor_disable(inst);
 }
 
-bool MOTOR_CONTROLLER_APPLICATION_INIT(motor_controller_application_t *inst, I2C_HandleTypeDef *hi2c)
+bool DC_MOTOR_CONTROLLER_APPLICATION_INIT(dc_motor_controller_application_t *inst, I2C_HandleTypeDef *hi2c)
 {
     if ((inst == NULL) || (hi2c == NULL) ||
         (hi2c->Instance != I2C1) || (hi2c->State != HAL_I2C_STATE_READY))
@@ -193,7 +207,7 @@ bool MOTOR_CONTROLLER_APPLICATION_INIT(motor_controller_application_t *inst, I2C
         return false;
     }
 
-    inst->state = CTR_INITIATED;
+    inst->state = DC_CTR_INITIATED;
     inst->initialized = false;
     inst->startup_tick = HAL_GetTick();
     inst->foreground_loop_max_ticks = 0U;
@@ -219,21 +233,22 @@ bool MOTOR_CONTROLLER_APPLICATION_INIT(motor_controller_application_t *inst, I2C
     CURRENT_CONTROLLER_BIND_SENSOR(&inst->current, &inst->sensor);
     CURRENT_CONTROLLER_BIND_SUPERVISOR(&inst->current, &inst->supervisor);
 
-    if (!MOTION_CONTROLLER_INIT(&inst->motion))
+    /* TODO: Drehzahlregler initialisieren. */
+    inst->speed_setpoint = DC_INITIAL_SPEED_SETPOINT;
+    inst->current_setpoint_mA = 0;
+
+    if (!COMM_INIT())
     {
-        Error_Handler(ERROR_CONTROLLER_INIT);
+        Error_Handler(ERROR_UART_INIT);
         return false;
     }
-    MOTION_CONTROLLER_SET_POSITION_SETPOINT(&inst->motion, MOTION_INITIAL_POSITION_SETPOINT_MDEG);
-
-    SERIAL_TELEMETRY_INIT();
 
     CURRENT_CONTROLLER_SET_CURRENT_INT_32(&inst->current, 0);
     CURRENT_CONTROLLER_CALIBRATE_ZERO(&inst->current);
 
     {
         const task_scheduler_task_config_t supervisor_task = {
-            .run = motor_supervisor_task,
+            .run = dc_supervisor_task,
             .context = inst,
             .trigger = TASK_SCHEDULER_PERIODIC,
             .execution_context = TASK_SCHEDULER_CONTEXT_FOREGROUND,
@@ -245,7 +260,7 @@ bool MOTOR_CONTROLLER_APPLICATION_INIT(motor_controller_application_t *inst, I2C
             .initial_sequence = 0U,
         };
         const task_scheduler_task_config_t motion_task = {
-            .run = motor_motion_task,
+            .run = dc_motion_task,
             .context = inst,
             .trigger = TASK_SCHEDULER_EVENT,
             .execution_context = TASK_SCHEDULER_CONTEXT_FOREGROUND,
@@ -257,7 +272,7 @@ bool MOTOR_CONTROLLER_APPLICATION_INIT(motor_controller_application_t *inst, I2C
             .initial_sequence = inst->sensor.data.motion_sample_sequence,
         };
         const task_scheduler_task_config_t telemetry_task = {
-            .run = motor_telemetry_task,
+            .run = dc_telemetry_task,
             .context = inst,
             .trigger = TASK_SCHEDULER_PERIODIC,
             .execution_context = TASK_SCHEDULER_CONTEXT_FOREGROUND,
@@ -288,11 +303,11 @@ bool MOTOR_CONTROLLER_APPLICATION_INIT(motor_controller_application_t *inst, I2C
     return true;
 }
 
-/* Status-LED: blinkt im Zustand CTR_ERROR, sonst aus.
+/* Status-LED: blinkt im Zustand DC_CTR_ERROR, sonst aus.
  * (Dauerlicht signalisiert Error_Handler-Endlosschleife.) */
-static void motor_update_status_led(const motor_controller_application_t *inst)
+static void dc_update_status_led(const dc_motor_controller_application_t *inst)
 {
-    if (inst->state == CTR_ERROR)
+    if (inst->state == DC_CTR_ERROR)
     {
         if (((HAL_GetTick() / STATUS_LED_BLINK_HALF_PERIOD_MS) & 1U) != 0U)
         {
@@ -309,7 +324,7 @@ static void motor_update_status_led(const motor_controller_application_t *inst)
     }
 }
 
-void MOTOR_CONTROLLER_APPLICATION_UPDATE(motor_controller_application_t *inst)
+void DC_MOTOR_CONTROLLER_APPLICATION_UPDATE(dc_motor_controller_application_t *inst)
 {
     uint32_t loop_start;
 
@@ -318,7 +333,7 @@ void MOTOR_CONTROLLER_APPLICATION_UPDATE(motor_controller_application_t *inst)
         return;
     }
 
-    motor_update_status_led(inst);
+    dc_update_status_led(inst);
 
     loop_start = DWT->CYCCNT;
     SENSOR_CONTROLLER_UPDATE(&inst->sensor);
@@ -326,39 +341,50 @@ void MOTOR_CONTROLLER_APPLICATION_UPDATE(motor_controller_application_t *inst)
     if (inst->sensor.data.motion_sample_sequence != inst->scheduled_motion_sequence)
     {
         inst->scheduled_motion_sequence = inst->sensor.data.motion_sample_sequence;
-        (void)TASK_SCHEDULER_NOTIFY_EVENT_ISR(&inst->scheduler, MOTOR_TASK_MOTION,
+        (void)TASK_SCHEDULER_NOTIFY_EVENT_ISR(&inst->scheduler, DC_TASK_MOTION,
                                              inst->scheduled_motion_sequence,
                                              inst->sensor.data.adc_sample_timestamp);
     }
     (void)TASK_SCHEDULER_RUN_ONE(&inst->scheduler, DWT->CYCCNT);
 
-    if ((inst->scheduler.tasks[MOTOR_TASK_SUPERVISOR].missed_deadlines != 0U) ||
-        (inst->scheduler.tasks[MOTOR_TASK_SUPERVISOR].wcet_overruns != 0U) ||
-        (inst->scheduler.tasks[MOTOR_TASK_MOTION].missed_deadlines != 0U) ||
-        (inst->scheduler.tasks[MOTOR_TASK_MOTION].wcet_overruns != 0U))
+    if ((inst->scheduler.tasks[DC_TASK_SUPERVISOR].missed_deadlines != 0U) ||
+        (inst->scheduler.tasks[DC_TASK_SUPERVISOR].wcet_overruns != 0U) ||
+        (inst->scheduler.tasks[DC_TASK_MOTION].missed_deadlines != 0U) ||
+        (inst->scheduler.tasks[DC_TASK_MOTION].wcet_overruns != 0U))
     {
-        motor_controller_disable(inst);
-        inst->state = CTR_ERROR;
+        dc_motor_disable(inst);
+        inst->state = DC_CTR_ERROR;
     }
 
     if (TASK_SCHEDULER_HAS_READY(&inst->scheduler, DWT->CYCCNT,
                                  TASK_SCHEDULER_PRIORITY_CONTROL))
     {
-        motor_record_loop_time(inst, loop_start);
+        dc_record_loop_time(inst, loop_start);
         return;
     }
 
     if ((unsigned int)inst->state >= (sizeof(state_maschine_update_func) / sizeof(state_maschine_update_func[0])))
     {
-        motor_controller_disable(inst);
-        inst->state = CTR_ERROR;
-        motor_record_loop_time(inst, loop_start);
+        dc_motor_disable(inst);
+        inst->state = DC_CTR_ERROR;
+        dc_record_loop_time(inst, loop_start);
         return;
     }
 
     state_maschine_update_func[(unsigned int)inst->state](inst);
     SENSOR_CONTROLLER_UPDATE_SLOW(&inst->sensor);
-    motor_record_loop_time(inst, loop_start);
+    dc_record_loop_time(inst, loop_start);
 }
 
 
+
+void DC_MOTOR_CONTROLLER_APPLICATION_SET_SPEED(dc_motor_controller_application_t *inst,
+                                               int32_t speed_setpoint)
+{
+    if (inst == NULL)
+    {
+        return;
+    }
+    /* TODO: Begrenzung / Rampe */
+    inst->speed_setpoint = speed_setpoint;
+}

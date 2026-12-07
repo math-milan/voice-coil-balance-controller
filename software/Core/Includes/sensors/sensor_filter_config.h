@@ -18,19 +18,18 @@
 #define SENSOR_FILTER_FS_HZ            100U
 
 /*
- * Winkel-IIR (Q14), fs = 100 Hz, Butterworth 2. Ordnung, fc = 15 Hz. MATLAB:
- *   designfilt('lowpassiir','FilterOrder',2,'HalfPowerFrequency',15,
- *              'SampleRate',100,'DesignMethod','butter')
- *   b = [0.1311, 0.2622, 0.1311]
- *   a = [1.0000, -0.7478, 0.2722]
- * Wichtig: fs ist die Motion-Rate (100 Hz), nicht die ADC-Rate (10 kHz).
+ * Winkel-IIR (Q14), fs = 100 Hz. MATLAB:
+ *   b = [0.0055, 0.0111, 0.0055]
+ *   a = [1.0000, -1.7786, 0.8008]
+ * b1 ist um 1 Q14-LSB angepasst, damit die quantisierten Koeffizienten
+ * weiterhin eine DC-Verstaerkung von exakt 1 ergeben.
  */
 #define SENSOR_FILTER_ANGLE_ORDER      2U
-#define SENSOR_FILTER_ANGLE_B0         2148
-#define SENSOR_FILTER_ANGLE_B1         4296
-#define SENSOR_FILTER_ANGLE_B2         2148
-#define SENSOR_FILTER_ANGLE_A1         (-12252)
-#define SENSOR_FILTER_ANGLE_A2         4460
+#define SENSOR_FILTER_ANGLE_B0         90
+#define SENSOR_FILTER_ANGLE_B1         183
+#define SENSOR_FILTER_ANGLE_B2         90
+#define SENSOR_FILTER_ANGLE_A1         (-29141)
+#define SENSOR_FILTER_ANGLE_A2         13120
 
 /*
  * Geschwindigkeit: Differenz des (nur blockgemittelten) Winkels ueber

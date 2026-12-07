@@ -24,7 +24,7 @@ Den COM-Port findest du im Geräte-Manager oder in der Port-Auswahl von `sensor_
 Welche Applikation läuft, wird in `software/Core/Sources/main.c` festgelegt:
 
 ```c
-#define APPLICATION APP_MOTOR_CONTROLLER   // Positionsregelung der Wippe
+#define APPLICATION APP_VOICE_COIL_CONTROLLER   // Positionsregelung der Wippe
 #define APPLICATION APP_STEP_RESPONSE      // Sprungantwort-Messungen
 ```
 
@@ -230,3 +230,17 @@ Weitere Kopfwerte: `status` (`OK`, `ABORTED_USER`, `ABORTED_SUPERVISOR`,
 `settle_ms`, `pwm_arr`, `duty_limit`, `current_kp_q16`, `current_ki_ts_q16`,
 `current_feedback_filter`, `vbus_end_mV`, `angle_start_mdeg`, `angle_end_mdeg`,
 `mosfet_temperature_mC`, `start_tick_ms`, beim Logger `corrupt_lines`.
+
+## comm_config.py – Laufzeitparameter setzen
+
+Liest und setzt Parameter über `COMM_MSG_CONFIG_REQUEST` (Protokoll in
+`software/Core/Includes/controllers/comm_config_service.h`). Der Kanal hängt
+vom Firmware-Build ab (`COMM_INTERFACE` in `software/Core/Includes/comm/comm_config.h`):
+
+```
+python comm_config.py --port COM5 get
+python comm_config.py --port COM5 gains current 52428 1310
+python comm_config.py --port COM5 limit max_abs_current_mA 4000
+python comm_config.py --port COM5 save
+python comm_config.py --can pcan:PCAN_USBBUS1 get     # CAN-Build, benötigt python-can
+```

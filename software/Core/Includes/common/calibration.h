@@ -24,7 +24,9 @@ typedef enum
     CAL_TYPE_SINCOS,
     CAL_TYPE_PT1000,
     CAL_TYPE_VBUS,
-    CAL_TYPE_CURRENT
+    CAL_TYPE_CURRENT,
+
+    CAL_TYPE_COUNT
 
 } calibration_type_t;
 
@@ -43,5 +45,9 @@ int32_t CALIBRATION_RAW_TO_PHYSICAL(calibration_t *cal, int32_t raw);
 /* RUNTIME-CONFIGURATION: Setzt den Nullpunkt neu: der Rohwert raw_zero liefert danach die
  * physikalische Groesse 0. Der Anstieg (slope) bleibt unveraendert. */
 void CALIBRATION_SET_ZERO(calibration_t *cal, int32_t raw_zero);
+
+/* RUNTIME-CONFIGURATION: Anstieg (Q12) und Offset setzen, z.B. aus dem
+ * config_manager. Der Aufrufer stellt die Atomaritaet gegenueber ISRs sicher. */
+void CALIBRATION_SET(calibration_t *cal, int32_t slope_q12, int32_t offset);
 
 #endif

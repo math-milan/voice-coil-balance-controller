@@ -36,14 +36,16 @@ class StepBlockParser:
       None                             fuer alle anderen Zeilen.
     """
 
-    def __init__(self):
+    def __init__(self, begin="#STEP_BEGIN", end="#STEP_END"):
+        self.begin_token = begin
+        self.end_token = end
         self.inside = False
         self.meta = {}
         self.header = None
         self.rows = []
 
     def feed(self, line):
-        if line == "#STEP_BEGIN":
+        if line == self.begin_token:
             self.inside = True
             self.meta = {}
             self.header = None
@@ -51,7 +53,7 @@ class StepBlockParser:
             return ("step", None)
         if not self.inside:
             return None
-        if line == "#STEP_END":
+        if line == self.end_token:
             self.inside = False
             return ("block", (self.meta, self.header, self.rows))
         if line.startswith("#"):
@@ -71,11 +73,11 @@ class StepBlockParser:
         return ("step", None)
 
 
-def capture(connection, reader, timeout_s):
+def capture(connection, reader, timeout_s, parser=None):
     """Wartet auf den naechsten vollstaendigen Messblock."""
     from transport_frames import MSG_STEP_RESPONSE
 
-    parser = StepBlockParser()
+    parser = parser if parser is not None else StepBlockParser()
     deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:
         for msg_type, line in reader.read_lines():
@@ -95,7 +97,7 @@ def capture(connection, reader, timeout_s):
             if len(parser.rows) and len(parser.rows) % 200 == 0:
                 print(f"{len(parser.rows)} Samples", end="\r")
 
-    raise TimeoutError("Kein vollstaendiger Messblock (#STEP_END) innerhalb des Timeouts")
+    raise TimeoutError(f"Kein vollstaendiger Messblock ({parser.end_token}) innerhalb des Timeouts")
 
 
 def save(path, meta, header, rows):

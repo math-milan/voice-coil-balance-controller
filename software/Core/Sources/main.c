@@ -7,30 +7,37 @@
  * ---------------------------------------------------------------------
  * Applikation  --  HIER ZUR COMPILE-ZEIT WAEHLEN
  * ---------------------------------------------------------------------
- * APP_MOTOR_CONTROLLER: Positionsregelung der Wippe (Kaskade).
+ * APP_VOICE_COIL_CONTROLLER: Positionsregelung der Wippe (Tauchspule, Kaskade).
+ * APP_DC_MOTOR_CONTROLLER:   Vorlage fuer gewoehnlichen DC-Motor (gleiche HW).
  * APP_STEP_RESPONSE:    Sprungantwort-Messungen fuer die Reglerauslegung,
  *                       gesteuert ueber USART3 (siehe tools/step_response.py).
  * Kann auch per Compiler-Option gesetzt werden, z.B. -DAPPLICATION=2.
  */
-#define APP_MOTOR_CONTROLLER 1
+#define APP_VOICE_COIL_CONTROLLER 1
 #define APP_STEP_RESPONSE    2
+#define APP_DC_MOTOR_CONTROLLER 3
 
 #ifndef APPLICATION
-#define APPLICATION APP_MOTOR_CONTROLLER
+#define APPLICATION APP_STEP_RESPONSE
 #endif
 
-#if APPLICATION == APP_MOTOR_CONTROLLER
-#include "application/motor_controller_application.h"
-typedef motor_controller_application_t application_t;
-#define APPLICATION_INIT   MOTOR_CONTROLLER_APPLICATION_INIT
-#define APPLICATION_UPDATE MOTOR_CONTROLLER_APPLICATION_UPDATE
+#if APPLICATION == APP_VOICE_COIL_CONTROLLER
+#include "application/voice_coil_controller_application.h"
+typedef voice_coil_controller_application_t application_t;
+#define APPLICATION_INIT   VOICE_COIL_CONTROLLER_APPLICATION_INIT
+#define APPLICATION_UPDATE VOICE_COIL_CONTROLLER_APPLICATION_UPDATE
 #elif APPLICATION == APP_STEP_RESPONSE
 #include "application/step_response_application.h"
 typedef step_response_application_t application_t;
 #define APPLICATION_INIT   STEP_RESPONSE_APPLICATION_INIT
 #define APPLICATION_UPDATE STEP_RESPONSE_APPLICATION_UPDATE
+#elif APPLICATION == APP_DC_MOTOR_CONTROLLER
+#include "application/dc_motor_controller_application.h"
+typedef dc_motor_controller_application_t application_t;
+#define APPLICATION_INIT   DC_MOTOR_CONTROLLER_APPLICATION_INIT
+#define APPLICATION_UPDATE DC_MOTOR_CONTROLLER_APPLICATION_UPDATE
 #else
-#error "APPLICATION must be APP_MOTOR_CONTROLLER or APP_STEP_RESPONSE"
+#error "APPLICATION must be APP_VOICE_COIL_CONTROLLER, APP_STEP_RESPONSE or APP_DC_MOTOR_CONTROLLER"
 #endif
 
 #include "common/error_handler.h"
@@ -87,6 +94,7 @@ static void I2C1_Init(I2C_HandleTypeDef *hi2c)
 }
 
 int main(void)
+
 {
     if (HAL_Init() != HAL_OK)
     {

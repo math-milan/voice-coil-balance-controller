@@ -23,8 +23,9 @@
  */
 // #define PI_KP 39322  /* Q16: Kp = 0.6 */
 // #define PI_KI 2048   /* Q16: Ki*Ts = 0.03125 */
-#define PI_KP 238745   /* Kp = 3.643 Duty/mA */
-#define PI_KI 9999   /* Ki*Ts */
+#include "controllers/controller_gains_config.h"
+#define PI_KP CURRENT_PI_KP_Q16
+#define PI_KI CURRENT_PI_KI_Q16
 
 #define FILTER_ORDER 1
 #define CURRENT_ZERO_CALIBRATION_SAMPLES 256U

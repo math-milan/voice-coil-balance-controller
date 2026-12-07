@@ -63,6 +63,94 @@
 #define STEP_AUTO_SETTLE_MS     100U
 #endif
 
+/* ------------------------------------------------------------------ */
+/* MECH_OP: Stromsprung am Arbeitspunkt, 10 kHz (Totzeit-Messung)      */
+/* (docs/arbeitspaket-bandbreite-5x.md, Aufgabe 1;                     */
+/*  Auswertung tools/delay_fit.py)                                     */
+/* ------------------------------------------------------------------ */
+/* Ablauf: Der Motion-Controller faehrt die Wippe auf MECH_OP_SETPOINT_MDEG
+ * und haelt sie dort MECH_OP_HOLD_MS ruhig. Dann wird der Strom auf dem
+ * aktuellen Wert eingefroren (Lageregelung aus); nach dem Vorlauf springt er
+ * um den Listeneintrag, und Strom und Rohwinkel werden mit 10 kHz
+ * aufgezeichnet. Danach Bruecke aus: die Wippe faellt auf den unteren
+ * Anschlag (wie nach jeder Messung).
+ * Keine Haftreibung (Wippe frei), Stromregler mit den aktuellen Gains. */
+
+/* 1 = automatische Messung ist MECH_OP (hat Vorrang vor SYSID). */
+#ifndef STEP_AUTO_MECH_OP
+#define STEP_AUTO_MECH_OP          0
+#endif
+#ifndef MECH_OP_SETPOINT_MDEG
+#define MECH_OP_SETPOINT_MDEG      46000
+#endif
+/* Sprunghoehen in mA, je Messung ein Eintrag. Beide Vorzeichen: ein
+ * Unterschied zeigt Reibung bzw. Asymmetrie. Gross genug fuer die Totzeit-
+ * Schaetzung (Simulation mit 20 mdeg Rauschen: 30 mA -> Td 1.6 ms zu klein,
+ * 60 mA -> 0.4 ms zu klein), klein genug fuer das Supervisor-Band:
+ * 60 mA -> ~3.1 deg nach 130 ms (Abbruch bei MECH_OP_MAX_DEVIATION_MDEG). */
+#ifndef MECH_OP_STEP_LIST
+#define MECH_OP_STEP_LIST          { 50, -50, 60, -60 }
+#endif
+#ifndef MECH_OP_HOLD_MS
+#define MECH_OP_HOLD_MS            3000U
+#endif
+/* Ruhig = Sollwert-Rampe am Ziel und |Winkel - Sollwert| unter diesem Band. */
+#ifndef MECH_OP_SETTLED_BAND_MDEG
+#define MECH_OP_SETTLED_BAND_MDEG  200
+#endif
+/* Aufzeichnung abbrechen (Strom 0), wenn die Wippe weiter auslenkt. Muss
+ * unter dem Abstand zur Supervisor-Grenze bleiben (46 - 42 = 4 deg). */
+#ifndef MECH_OP_MAX_DEVIATION_MDEG
+#define MECH_OP_MAX_DEVIATION_MDEG 3500
+#endif
+#ifndef MECH_OP_MAX_STEP_MA
+#define MECH_OP_MAX_STEP_MA        100
+#endif
+/* 10 kHz, 20 ms Vorlauf, 150 ms gesamt (1500 Samples = 12-KB-Puffer). */
+#ifndef MECH_OP_DECIMATION
+#define MECH_OP_DECIMATION         1U
+#endif
+#ifndef MECH_OP_PRETRIGGER
+#define MECH_OP_PRETRIGGER         200U
+#endif
+#ifndef MECH_OP_SAMPLES
+#define MECH_OP_SAMPLES            1500U
+#endif
+
+/* ------------------------------------------------------------------ */
+/* SYSID: Identifikation im geschlossenen Kreis am Arbeitspunkt        */
+/* (sysid.h, Auswertung tools/sysid_fit.py)                            */
+/* ------------------------------------------------------------------ */
+
+/* 1 = automatische Messung ist SYSID statt des Sprungversuchs oben. */
+#ifndef STEP_AUTO_SYSID
+#define STEP_AUTO_SYSID            1
+#endif
+/* Arbeitspunkte (mdeg); jede Messung nimmt den naechsten Eintrag. Mehrere
+ * Punkte zeigen, wie stark sich die Strecke (Schwerkraftsteifigkeit) mit
+ * dem Winkel aendert. Nach dem letzten Eintrag ist Schluss, ausser
+ * STEP_AUTO_LIST_LOOP = 1. */
+#ifndef SYSID_AUTO_SETPOINT_LIST
+#define SYSID_AUTO_SETPOINT_LIST   { 46000 }
+#endif
+/* Spitzenwert der Multisinus-Anregung auf dem Stromsollwert. Klein halten
+ * (lineares Verhalten), aber deutlich ueber dem Stromrauschen. */
+#ifndef SYSID_AUTO_AMPLITUDE_MA
+#define SYSID_AUTO_AMPLITUDE_MA    40
+#endif
+/* Aufgezeichnete Perioden zu je 2 s (max. 5 wegen 12-KB-Puffer). */
+#ifndef SYSID_AUTO_PERIODS
+#define SYSID_AUTO_PERIODS         5U
+#endif
+/* Einschwingzeit am Arbeitspunkt vor der Anregung. */
+#ifndef SYSID_AUTO_HOLD_MS
+#define SYSID_AUTO_HOLD_MS         3000U
+#endif
+/* Abbruch, wenn der Winkel waehrend der Anregung weiter abweicht. */
+#ifndef SYSID_AUTO_MAX_DEVIATION_MDEG
+#define SYSID_AUTO_MAX_DEVIATION_MDEG  10000
+#endif
+
 /* Wartezeit nach dem Anlauf (READY) bis zur ersten Messung. */
 #ifndef STEP_AUTO_START_DELAY_MS
 #define STEP_AUTO_START_DELAY_MS   1000U

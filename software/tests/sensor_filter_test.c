@@ -160,12 +160,12 @@ static void test_angle_filter_coefficients(void)
 
     MOTOR_SENSORS_INIT(&ms, ANGLE_SENSOR_ANALOG, 2000);
     assert(ms.angle.input_filter[0].order == 2U);
-    assert(ms.angle.input_filter[0].b[0] == 90);
-    assert(ms.angle.input_filter[0].b[1] == 183);
-    assert(ms.angle.input_filter[0].b[2] == 90);
+    assert(ms.angle.input_filter[0].b[0] == SENSOR_FILTER_ANGLE_B0);
+    assert(ms.angle.input_filter[0].b[1] == SENSOR_FILTER_ANGLE_B1);
+    assert(ms.angle.input_filter[0].b[2] == SENSOR_FILTER_ANGLE_B2);
     assert(ms.angle.input_filter[0].a[0] == (1 << IIR_COEF_FRAC));
-    assert(ms.angle.input_filter[0].a[1] == -29141);
-    assert(ms.angle.input_filter[0].a[2] == 13120);
+    assert(ms.angle.input_filter[0].a[1] == SENSOR_FILTER_ANGLE_A1);
+    assert(ms.angle.input_filter[0].a[2] == SENSOR_FILTER_ANGLE_A2);
 }
 
 /* Laesst eine 10-kHz-Signalfunktion durch Akkumulator + Motor-Sensor laufen
@@ -263,7 +263,7 @@ static void test_decimation_rejects_2khz(void)
         assert(iabs32(r.angle_min - dc_mdeg) <= 30);
         assert(iabs32(r.vel_max) <= 1000 && iabs32(r.vel_min) <= 1000);
 
-        /* 1230 Hz (keine Nullstelle): Alias bei 30 Hz, Sinc -33 dB, IIR weitere ~-6 dB. */
+        /* 1230 Hz (keine Nullstelle): Alias bei 30 Hz, Sinc -33 dB, IIR (Butterworth 12 Hz) weitere ~-22 dB. */
         r = run_chain(sig_1230hz, 200U, 5U);
         printf("1230 Hz, phase %d: angle ripple %ld of %ld mdeg\n", p,
                (long)(r.angle_max - r.angle_min) / 2, (long)amp_mdeg);

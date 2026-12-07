@@ -10,6 +10,11 @@ set(RUNTIME_LIBRARY_SYSCALLS "--specs=nosys.specs")
 
 project(${PROJECT_NAME} C ASM)
 
+# Debug mit -Og statt -O0: -O0 passt mit EEPROM-/Config-Modulen nicht mehr
+# in den 64-KB-Flash des STM32F103C8; -Og bleibt gut debugbar.
+set(CMAKE_C_FLAGS_DEBUG "-Og -g3" CACHE STRING "" FORCE)
+set(CMAKE_ASM_FLAGS_DEBUG "-g3" CACHE STRING "" FORCE)
+
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 set(CMAKE_EXECUTABLE_SUFFIX ".elf")
 

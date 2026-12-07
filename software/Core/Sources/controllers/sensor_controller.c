@@ -89,6 +89,7 @@ bool SENSOR_CONTROLLER_INIT(sensor_controller_t *inst, I2C_HandleTypeDef *hi2c)
     GpioIrq_Init(GPIO_PIN_OVERVOLTAGE_PORT, GPIO_PIN_OVERVOLTAGE, GPIO_NOPULL, 0U, &inst->data.ov_irq_flag);
 
     inst->data.angle_mdeg = 0;
+    inst->data.angle_raw_mdeg = 0;
     inst->data.angle_velocity_mdps = 0;
     inst->data.current_mA = 0;
     inst->data.pt1000_temperature_cdeg = 0;
@@ -143,6 +144,7 @@ static void process_block(sensor_controller_t *inst, const adc_acc_block_t *bloc
     MOTOR_SENSORS_UPDATE_ANGLE_X8(&inst->motor, a_x8, b_x8, dt_ms);
     inst->data.angle_mdeg = angle_sensor_to_rocker(
         MOTOR_SENSORS_GET_ANGLE(&inst->motor));
+    inst->data.angle_raw_mdeg = SENSOR_CONTROLLER_GET_RAW_ANGLE_MDEG(inst);
     inst->data.angle_velocity_mdps = angle_sensor_to_rocker(
         MOTOR_SENSORS_GET_ANGLE_VELOCITY(&inst->motor));
     inst->data.angle_valid         = true;
@@ -269,6 +271,18 @@ void SENSOR_CONTROLLER_UPDATE_SLOW(sensor_controller_t *inst)
     TMP_CONTROLLER_UPDATE(&inst->tmp);
     inst->data.mosfet_temperature_mC = TMP_CONTROLLER_GET_TEMPERATURE_MC(&inst->tmp);
     inst->data.mosfet_temperature_valid = TMP_CONTROLLER_IS_VALID(&inst->tmp);
+}
+
+int32_t SENSOR_CONTROLLER_GET_RAW_ANGLE_MDEG(const sensor_controller_t *inst)
+{
+    const angle_sensor_t *a;
+
+    if (inst == NULL)
+    {
+        return 0;
+    }
+    a = &inst->motor.angle;
+    return angle_sensor_to_rocker(a->last_angle_mdeg - a->zero_offset_mdeg);
 }
 
 int32_t SENSOR_CONTROLLER_ANGLE_RAW_X8_TO_MDEG(const sensor_controller_t *inst, int32_t raw_x8)

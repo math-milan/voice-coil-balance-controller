@@ -149,6 +149,10 @@ typedef struct
 /** Empfangs-Callback: wird im Interruptkontext je Rahmen aufgerufen. */
 typedef void (*Can_RxCallback_t)(const Can_Frame_t *frame, void *context);
 
+/** Sende-Callback: wird im Interruptkontext aufgerufen, sobald eine
+ *  Sendemailbox frei geworden ist (erfolgreich oder abgebrochen). */
+typedef void (*Can_TxCallback_t)(void *context);
+
 /* ------------------------------------------------------------------ */
 /* API                                                                 */
 /* ------------------------------------------------------------------ */
@@ -174,6 +178,9 @@ uint8_t      Can_GetFreeTxMailboxes(void);
 
 /* Registriert/entfernt den Empfangs-Callback (NULL zum Abmelden). */
 void Can_SetRxCallback(Can_RxCallback_t callback, void *context);
+
+/* Registriert/entfernt den Sende-Callback (NULL zum Abmelden). */
+void Can_SetTxCallback(Can_TxCallback_t callback, void *context);
 
 /* Liest einen Rahmen pollend aus einem Empfangs-FIFO.
  * fifo: CAN_RX_FIFO0 oder CAN_RX_FIFO1. CAN_ERR_RX_EMPTY, wenn leer. */

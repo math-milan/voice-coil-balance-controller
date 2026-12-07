@@ -1,11 +1,13 @@
-"""Decoder fuer das binaere Transport-Protokoll der Firmware
-(software/Core/Sources/transport/transport_protocol.c).
+"""Kodierer/Decoder fuer das binaere Rahmenprotokoll der Firmware
+(software/Core/Sources/comm/comm_frame.c). Gleiches Format ueber UART und
+CAN (bei CAN in 8-Byte-Rahmen zerlegt, TX-ID 0x1F0, RX-ID 0x1F1).
 
 Rahmen (little endian):
     0  0xA5           Magic 0
     1  0x5A           Magic 1
     2  version        TRANSPORT_PROTOCOL_VERSION (1)
-    3  type           1 = Telemetrie, 2 = Status, 3 = Kommando, 4 = Sprungantwort
+    3  type           1 = Telemetrie, 2 = Status, 3 = Kommando, 4 = Text/Sprungantwort,
+                      5 = Config-Request, 6 = Config-Response
     4  sequence u16
     6  length   u16   Nutzlastlaenge (max. 160)
     8  reserved
@@ -23,6 +25,8 @@ MSG_TELEMETRY = 0x01
 MSG_STATUS = 0x02
 MSG_COMMAND = 0x03
 MSG_STEP_RESPONSE = 0x04
+MSG_CONFIG_REQUEST = 0x05
+MSG_CONFIG_RESPONSE = 0x06
 
 
 def _make_crc_table():
@@ -43,6 +47,19 @@ def crc16(data):
     for byte in data:
         crc = (crc >> 8) ^ _CRC_TABLE[(crc ^ byte) & 0xFF]
     return crc
+
+
+def encode_frame(msg_type, sequence, payload=b""):
+    """Kodiert einen Rahmen (Gegenstueck zu COMM_FRAME_ENCODE)."""
+    payload = bytes(payload)
+    if len(payload) > MAX_PAYLOAD_SIZE:
+        raise ValueError("payload too long")
+    header = bytes([MAGIC[0], MAGIC[1], PROTOCOL_VERSION, msg_type & 0xFF,
+                    sequence & 0xFF, (sequence >> 8) & 0xFF,
+                    len(payload) & 0xFF, len(payload) >> 8, 0])
+    body = header + payload
+    crc = crc16(body)
+    return body + bytes([crc & 0xFF, crc >> 8])
 
 
 class FrameDecoder:

@@ -27,7 +27,7 @@ file(GLOB SSD1306_SOURCES CONFIGURE_DEPENDS
 # which modules are enabled; compiling the driver sources makes their
 # implementations available to the linker.
 file(GLOB HAL_SOURCES CONFIGURE_DEPENDS
-    "${CMAKE_SOURCE_DIR}/Drivers/STM32CubeF1/Drivers/STM32F1xx_HAL_Driver/Src/*.c"
+    "${CMAKE_SOURCE_DIR}/Drivers/stm32f1xx_hal_driver/Src/*.c"
 )
 
 # The HAL ships *_template.c files (timebase and MSP). They are not part of the
@@ -40,7 +40,7 @@ set(PROJECT_SOURCES
     ${SSD1306_SOURCES}
     ${HAL_SOURCES}
     "${CMAKE_SOURCE_DIR}/Startup/startup_stm32f103c8tx.s"
-    "${CMAKE_SOURCE_DIR}/Drivers/STM32CubeF1/Drivers/CMSIS/Device/ST/STM32F1xx/Source/Templates/system_stm32f1xx.c"
+    "${CMAKE_SOURCE_DIR}/Drivers/cmsis_device_f1/Source/Templates/system_stm32f1xx.c"
 )
 
 add_executable(${PROJECT_NAME} ${PROJECT_SOURCES})
@@ -49,11 +49,10 @@ target_include_directories(${PROJECT_NAME} PRIVATE
     "${CMAKE_SOURCE_DIR}/Core/Includes"           # project headers (hardware/, common/, controllers/, sensors/)
     "${CMAKE_SOURCE_DIR}/Core/Includes/hardware"  # stm32f1xx_hal_conf.h (included flat by the HAL)
     "${CMAKE_SOURCE_DIR}/Core/ThirdParty/STM32F103-SSD1306/Lib"
-    "${CMAKE_SOURCE_DIR}/Drivers/STM32CubeF1/Drivers/STM32F1xx_HAL_Driver/Inc"
-    "${CMAKE_SOURCE_DIR}/Drivers/STM32CubeF1/Drivers/STM32F1xx_HAL_Driver/Inc/Legacy"
-    "${CMAKE_SOURCE_DIR}/Drivers/STM32CubeF1/Drivers/CMSIS/Device/ST/STM32F1xx/Include"
-    "${CMAKE_SOURCE_DIR}/Drivers/STM32CubeF1/Drivers/CMSIS/Core/Include"
-    "${CMAKE_SOURCE_DIR}/Drivers/STM32CubeF1/Drivers/CMSIS/Include"
+    "${CMAKE_SOURCE_DIR}/Drivers/stm32f1xx_hal_driver/Inc"
+    "${CMAKE_SOURCE_DIR}/Drivers/stm32f1xx_hal_driver/Inc/Legacy"
+    "${CMAKE_SOURCE_DIR}/Drivers/cmsis_device_f1/Include"
+    "${CMAKE_SOURCE_DIR}/Drivers/CMSIS/Core/Include"
 )
 
 target_compile_definitions(${PROJECT_NAME} PRIVATE

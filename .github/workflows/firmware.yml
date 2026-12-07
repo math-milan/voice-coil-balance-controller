@@ -1,0 +1,63 @@
+name: Firmware Build
+
+on:
+  push:
+    paths:
+      - "software/**"
+      - ".github/workflows/firmware.yml"
+  pull_request:
+    paths:
+      - "software/**"
+      - ".github/workflows/firmware.yml"
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        build_type: [Debug, Release]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install ARM toolchain
+        uses: carlosperate/arm-none-eabi-gcc-action@v1
+        with:
+          release: "14.3.Rel1"
+
+      - name: Install Ninja
+        run: sudo apt-get update && sudo apt-get install -y ninja-build
+
+      - name: Configure
+        working-directory: software
+        run: >
+          cmake -S . -B build/${{ matrix.build_type }} -G Ninja
+          -DCMAKE_TOOLCHAIN_FILE=${{ github.workspace }}/software/cubeide-gcc.cmake
+          -DCMAKE_BUILD_TYPE=${{ matrix.build_type }}
+
+      - name: Build
+        working-directory: software
+        run: cmake --build build/${{ matrix.build_type }}
+
+      - name: Create hex/bin and print size
+        working-directory: software/build/${{ matrix.build_type }}
+        run: |
+          arm-none-eabi-objcopy -O ihex   MotorControll2.elf MotorControll2.hex
+          arm-none-eabi-objcopy -O binary MotorControll2.elf MotorControll2.bin
+          arm-none-eabi-size MotorControll2.elf
+
+      - name: Upload firmware
+        uses: actions/upload-artifact@v4
+        with:
+          name: firmware-${{ matrix.build_type }}
+          path: |
+            software/build/${{ matrix.build_type }}/MotorControll2.elf
+            software/build/${{ matrix.build_type }}/MotorControll2.hex
+            software/build/${{ matrix.build_type }}/MotorControll2.bin
+            software/build/${{ matrix.build_type }}/*.map
+          if-no-files-found: warn

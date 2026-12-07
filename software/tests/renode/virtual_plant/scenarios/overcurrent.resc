@@ -1,0 +1,13 @@
+:name: overcurrent
+:description: Ueberstrom - Shunt-Messfehler +1.5 A (Grenze 1000 mA) ab 1.0 s
+: (Ein echter Zusatzstrom wird vom Stromregler in ~3 ms ausgeregelt und loest nicht aus.)
+: Der Supervisor muss die Bruecke abschalten (Duty 0) und den Fehler latchen.
+: app: motor
+
+plant HoldAngleMdeg 46000
+emulation RunFor "0.3"
+plant ReleaseAngle
+emulation RunFor "0.7"
+plant ShuntOffsetA 1.5
+emulation RunFor "0.5"
+runMacro $finish

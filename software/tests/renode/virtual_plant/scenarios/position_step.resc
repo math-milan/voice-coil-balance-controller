@@ -1,0 +1,11 @@
+:name: position_step
+:description: Positionssprung 44 -> 46 Grad (Sollwert der Motorapplikation, Rampe 2 Grad/s)
+: Die Wippe wird bis 0.3 s bei 44 Grad festgehalten (Start/Kalibrierung),
+: danach uebernimmt die Kaskade Position -> Drehzahl -> Strom.
+: app: motor
+
+plant HoldAngleMdeg 44000
+emulation RunFor "0.3"
+plant ReleaseAngle
+emulation RunFor "3.7"
+runMacro $finish

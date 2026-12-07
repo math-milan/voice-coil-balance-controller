@@ -265,6 +265,13 @@ static Tmp102_Status_t tmp102_decode_result(Tmp102_Handle_t *dev)
  * Wertet den abgeschlossenen Teilschritt aus und startet ggf. den naechsten.
  * Rueckgabe TMP102_BUSY: Operation laeuft weiter; sonst Endstatus.
  */
+/* Ein erfolgreich gestarteter Folgetransfer haelt die Operation offen:
+ * TMP102_OK des Starts bedeutet hier "laeuft noch" (TMP102_BUSY). */
+static Tmp102_Status_t tmp102_continue(Tmp102_Status_t start_status)
+{
+    return (start_status == TMP102_OK) ? TMP102_BUSY : start_status;
+}
+
 static Tmp102_Status_t tmp102_step_done(Tmp102_Handle_t *dev)
 {
     Tmp102_Status_t status = TMP102_BUSY;
@@ -289,13 +296,13 @@ static Tmp102_Status_t tmp102_step_done(Tmp102_Handle_t *dev)
             {
                 tmp102_update_mirror(dev, word);
                 dev->step = 1U;
-                status = tmp102_start_write(dev, TMP102_REG_CONFIG, dev->cfg_target);
+                status = tmp102_continue(tmp102_start_write(dev, TMP102_REG_CONFIG, dev->cfg_target));
             }
         }
         else if (dev->step == 1U)
         {
             dev->step = 2U;
-            status = tmp102_start_read(dev, TMP102_REG_CONFIG);
+            status = tmp102_continue(tmp102_start_read(dev, TMP102_REG_CONFIG));
         }
         else
         {
@@ -337,7 +344,7 @@ static Tmp102_Status_t tmp102_step_done(Tmp102_Handle_t *dev)
             else
             {
                 dev->step = 1U;
-                status = tmp102_start_read(dev, TMP102_REG_TEMPERATURE);
+                status = tmp102_continue(tmp102_start_read(dev, TMP102_REG_TEMPERATURE));
             }
         }
         else

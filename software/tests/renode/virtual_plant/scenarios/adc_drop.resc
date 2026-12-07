@@ -1,0 +1,18 @@
+:name: adc_drop
+:description: Sampleverlust, Duplikat und Ueberlauf des Sequenzzaehlers
+: 1.0 s: 3 regulaere Scans werden verworfen  -> adc_samples_missed == 3
+: 1.5 s: 2 regulaere Scans werden doppelt geliefert (sichtbar in adc_sample_sequence)
+: 0.5 s: adc_regular_sequence wird kurz vor den Ueberlauf gesetzt
+: app: motor
+
+plant HoldAngleMdeg 46000
+emulation RunFor "0.3"
+plant ReleaseAngle
+emulation RunFor "0.2"
+sysbus WriteDoubleWord $adcseqaddr 0xFFFFFF00
+emulation RunFor "0.5"
+plant DropRegularSamples 3
+emulation RunFor "0.5"
+plant DuplicateRegularSamples 2
+emulation RunFor "0.5"
+runMacro $finish

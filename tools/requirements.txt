@@ -1,3 +1,4 @@
 pyserial>=3.5,<4.0
 matplotlib>=3.5  # optional, nur fuer Plots in step_response.py
 numpy>=1.21  # fuer mech_fit.py
+scipy>=1.7  # optional, nur fuer sysid_fit.py --resonances

@@ -2,9 +2,9 @@
 
 #include <stddef.h>
 
-#include "common/calibration_config.h"
-#include "controllers/controller_gains_config.h"
-#include "controllers/motion_timing_config.h"
+#include "config/calibration_config.h"
+#include "config/controller_gains_config.h"
+#include "config/timing_config.h"
 
 /*
  * Positionsregelung mit Zustandsbeobachter und Stoergroessenaufschaltung

@@ -2,7 +2,7 @@
 
 #include <stddef.h>
 
-#include "common/calibration_config.h"
+#include "config/calibration_config.h"
 
 /*
  * Alle Winkelvergleiche laufen relativ zum Nullpunkt (zero_angle_mdeg):

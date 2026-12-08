@@ -23,7 +23,7 @@
  */
 // #define PI_KP 39322  /* Q16: Kp = 0.6 */
 // #define PI_KI 2048   /* Q16: Ki*Ts = 0.03125 */
-#include "controllers/controller_gains_config.h"
+#include "config/controller_gains_config.h"
 #define PI_KP CURRENT_PI_KP_Q16
 #define PI_KI CURRENT_PI_KI_Q16
 

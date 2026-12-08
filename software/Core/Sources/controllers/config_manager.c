@@ -9,8 +9,8 @@
 #include <stddef.h>
 #include <string.h>
 
-#include "common/calibration_config.h"
-#include "controllers/controller_gains_config.h"
+#include "config/calibration_config.h"
+#include "config/controller_gains_config.h"
 
 static config_status_t map_store_status(config_store_status_t status, const eeprom_24xx_t *eeprom)
 {

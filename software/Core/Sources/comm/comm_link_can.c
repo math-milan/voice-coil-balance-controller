@@ -12,7 +12,7 @@
  * (TX-Mailbox-Empty-Interrupt). Der Vordergrund stoesst nur an und sperrt
  * dabei kurz den CAN-TX-Interrupt, damit es genau einen Leser gibt.
  */
-#include "comm/comm_config.h"
+#include "config/comm_config.h"
 
 #if COMM_INTERFACE == COMM_INTERFACE_CAN
 

@@ -44,7 +44,8 @@
 #include "hardware/gpio_pins.h"
 #include "common/error_handler.h"
 #include "common/adc_accumulator.h"
-#include "controllers/motion_timing_config.h"
+#include "config/timing_config.h"
+#include "config/irq_priorities.h"
 #include "hardware/motion_irq.h"
 
 /* TIM1 is defined in pwm.c. */
@@ -122,7 +123,7 @@ static void ADC_DMA_Init(void)
     ADC_Check(HAL_DMA_Init(&hdma_adc1), ERROR_ADC_INIT);
     __HAL_LINKDMA(&hadc1, DMA_Handle, hdma_adc1);
 
-    HAL_NVIC_SetPriority(DMA1_Channel1_IRQn, 1, 0);
+    HAL_NVIC_SetPriority(DMA1_Channel1_IRQn, ADC_DMA_IRQ_PRIORITY, ADC_DMA_IRQ_SUBPRIORITY);
     HAL_NVIC_EnableIRQ(DMA1_Channel1_IRQn);
 }
 
@@ -175,7 +176,7 @@ static void ADC1_Init_Custom(void)
     ADC_Check(HAL_ADCEx_InjectedConfigChannel(&hadc1, &injected), ERROR_ADC_INIT);
 
     /* Enable ADC1_2 interrupt for injected conversion complete. */
-    HAL_NVIC_SetPriority(ADC1_2_IRQn, 1, 1);
+    HAL_NVIC_SetPriority(ADC1_2_IRQn, ADC_IRQ_PRIORITY, ADC_IRQ_SUBPRIORITY);
     HAL_NVIC_EnableIRQ(ADC1_2_IRQn);
 }
 

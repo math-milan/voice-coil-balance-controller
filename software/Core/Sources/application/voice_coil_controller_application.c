@@ -9,7 +9,7 @@
 #include "hardware/pwm.h"
 #include "comm/comm.h"
 #include "controllers/comm_config_service.h"
-#include "controllers/motion_timing_config.h"
+#include "config/timing_config.h"
 
 #define SENSOR_STARTUP_TIMEOUT_MS 3000U
 #define SCHEDULER_CLOCK_HZ MOTION_CPU_CLOCK_HZ

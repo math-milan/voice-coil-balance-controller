@@ -17,7 +17,7 @@
 
 #include "stm32f1xx_hal.h"
 #include "hardware/gpio_pins.h"
-#include "controllers/motion_timing_config.h"
+#include "config/irq_priorities.h"
 
 /**
  * @brief  Globale MSP-Initialisierung: Takte fuer AFIO/PWR und Debug-Pins.
@@ -255,16 +255,16 @@ void HAL_CAN_MspInit(CAN_HandleTypeDef *hcan)
         GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_HIGH;
         HAL_GPIO_Init(GPIO_PIN_CAN_TX_PORT, &GPIO_InitStruct);
 
-        HAL_NVIC_SetPriority(USB_HP_CAN1_TX_IRQn, 2, 0);
+        HAL_NVIC_SetPriority(USB_HP_CAN1_TX_IRQn, CAN_IRQ_PRIORITY, 0);
         HAL_NVIC_EnableIRQ(USB_HP_CAN1_TX_IRQn);
 
-        HAL_NVIC_SetPriority(USB_LP_CAN1_RX0_IRQn, 2, 0);
+        HAL_NVIC_SetPriority(USB_LP_CAN1_RX0_IRQn, CAN_IRQ_PRIORITY, 0);
         HAL_NVIC_EnableIRQ(USB_LP_CAN1_RX0_IRQn);
 
-        HAL_NVIC_SetPriority(CAN1_RX1_IRQn, 2, 0);
+        HAL_NVIC_SetPriority(CAN1_RX1_IRQn, CAN_IRQ_PRIORITY, 0);
         HAL_NVIC_EnableIRQ(CAN1_RX1_IRQn);
 
-        HAL_NVIC_SetPriority(CAN1_SCE_IRQn, 2, 0);
+        HAL_NVIC_SetPriority(CAN1_SCE_IRQn, CAN_IRQ_PRIORITY, 0);
         HAL_NVIC_EnableIRQ(CAN1_SCE_IRQn);
     }
 }

@@ -12,6 +12,7 @@
 #include "hardware/encoder.h"
 #include "hardware/gpio_pins.h"
 #include "common/error_handler.h"
+#include "config/irq_priorities.h"
 
 /*
  * ---------------------------------------------------------------------
@@ -140,7 +141,7 @@ void Encoder_Index_Init(Encoder_IndexCallback_t callback, void *context)
     gpio.Pull = GPIO_PULLUP;
     HAL_GPIO_Init(GPIO_PIN_MENU_INDEX_PORT, &gpio);
 
-    HAL_NVIC_SetPriority(ENCODER_INDEX_IRQn, 2, 0);
+    HAL_NVIC_SetPriority(ENCODER_INDEX_IRQn, ENCODER_INDEX_IRQ_PRIORITY, 0);
     HAL_NVIC_EnableIRQ(ENCODER_INDEX_IRQn);
 }
 

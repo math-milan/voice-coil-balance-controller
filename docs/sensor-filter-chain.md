@@ -4,7 +4,7 @@ Stand: 1-kHz-Umstellung (docs/arbeitspaket-bandbreite-5x-code.md, C0–C11).
 
 ## Takte
 
-Alle Raten stehen zentral in `software/Core/Includes/controllers/motion_timing_config.h`:
+Alle Raten stehen zentral in `software/Core/Includes/config/timing_config.h`:
 
 | Konstante | Wert | Bedeutung |
 |---|---|---|

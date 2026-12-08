@@ -5,7 +5,7 @@
 #include <stdint.h>
 
 #include "common/pi_controller.h"
-#include "controllers/controller_gains_config.h"
+#include "config/controller_gains_config.h"
 #include "controllers/sensor_controller.h"
 
 /*

@@ -9,7 +9,7 @@
 #include <stddef.h>
 
 #include "stm32f1xx_hal.h"
-#include "controllers/motion_timing_config.h"
+#include "config/irq_priorities.h"
 
 #define MOTION_IRQn SPI2_IRQn
 

@@ -30,7 +30,7 @@
 
 /* ---- UART ---- */
 #define COMM_UART_BAUD_RATE        115200U
-#define COMM_UART_IRQ_PRIORITY     4U      /* unter Stromregler und Motion-Interrupt (Prio 3) */
+/* COMM_UART_IRQ_PRIORITY: config/irq_priorities.h */
 
 /* ---- CAN (11-Bit-IDs) ---- */
 #define COMM_CAN_TX_ID             0x1F0U  /* MCU -> PC */

@@ -15,8 +15,8 @@
 
 #include "application/step_response.h"
 #include "application/sysid_multisine_table.h"
-#include "controllers/controller_gains_config.h"
-#include "controllers/motion_timing_config.h"
+#include "config/controller_gains_config.h"
+#include "config/timing_config.h"
 #include "common/error_handler.h"
 #include "comm/comm.h"
 

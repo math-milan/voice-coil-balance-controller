@@ -9,7 +9,7 @@
  */
 
 #include "common/calibration.h"
-#include "common/calibration_config.h"
+#include "config/calibration_config.h"
 #include <stddef.h>
 
 /* Rundung vor dem Rechtsshift (arithmetischer Shift rundet sonst gegen -inf). */

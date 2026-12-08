@@ -1,5 +1,5 @@
 /*
- * motion_timing_config.h
+ * timing_config.h
  *
  * Zentrale Taktraten des Sensor-/Motion-Pfads
  * (docs/arbeitspaket-bandbreite-5x-code.md, C0).
@@ -15,8 +15,8 @@
  * Koeffizienten (controller_gains_config.h) muessen dann neu erzeugt werden
  * (tools/observer_design.py --fs), sonst bricht der Build ab.
  */
-#ifndef MOTION_TIMING_CONFIG_H_
-#define MOTION_TIMING_CONFIG_H_
+#ifndef TIMING_CONFIG_H_
+#define TIMING_CONFIG_H_
 
 /* Takt des DWT-Zykluszaehlers (= SYSCLK). */
 #define MOTION_CPU_CLOCK_HZ        72000000U
@@ -50,16 +50,7 @@
  * aelter als zwei Takte ist (bei 1 kHz: 2 ms). */
 #define MOTION_STALL_TIMEOUT_TICKS (2U * MOTION_PERIOD_TICKS)
 
-/*
- * NVIC-Prioritaeten (Gruppe 4: nur Preemption, 0 = hoechste):
- *   1  ADC/DMA (Akkumulator, Blockumschaltung)
- *   2  TIM4 (Stromregler 10 kHz), CAN, Encoder-Index
- *   3  Motion-ISR (Software-Interrupt nach "Block fertig")
- *   4  I2C (TMP102/EEPROM), USART3
- *  15  SysTick
- */
-#define MOTION_IRQ_PRIORITY        3U
-#define PERIPHERAL_IRQ_PRIORITY    4U
+/* NVIC-Prioritaeten: config/irq_priorities.h */
 
 #if (ADC_REGULAR_FS_HZ % MOTION_FS_HZ) != 0
 #error "ADC_REGULAR_FS_HZ must be an integer multiple of MOTION_FS_HZ"
@@ -74,4 +65,4 @@
 #error "MOTION_WCET_BUDGET_US must be shorter than the motion period"
 #endif
 
-#endif /* MOTION_TIMING_CONFIG_H_ */
+#endif /* TIMING_CONFIG_H_ */

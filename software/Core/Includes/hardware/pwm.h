@@ -12,8 +12,7 @@
 
 extern TIM_HandleTypeDef htim4;
 
-/* TIM1-Periode (Center-Aligned, 10 kHz): Duty-Werte beziehen sich auf PWM_ARR. */
-#define PWM_ARR               3600u
+#include "config/pwm_config.h"   /* PWM_ARR, Duty-Grenzen, Totzeit */
 
 // Initialisierungsfunktionen
 void MX_TIM1_Init(void);

@@ -13,7 +13,7 @@
  */
 
 #include "application/step_response_application.h"
-#include "application/step_response_config.h"
+#include "config/step_response_config.h"
 
 #include <stddef.h>
 #include <stdio.h>
@@ -21,10 +21,10 @@
 #include <string.h>
 
 #include "common/error_handler.h"
-#include "controllers/supervisor_config.h"
+#include "config/supervisor_config.h"
 #include "hardware/adc_acquisition.h"
 #include "hardware/motion_irq.h"
-#include "controllers/motion_timing_config.h"
+#include "config/timing_config.h"
 #include "hardware/pwm.h"
 #include "comm/comm.h"
 #include "controllers/comm_config_service.h"

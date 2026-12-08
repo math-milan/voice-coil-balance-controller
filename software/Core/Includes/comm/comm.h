@@ -31,7 +31,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "comm/comm_config.h"
+#include "config/comm_config.h"
 #include "comm/comm_frame.h"
 #include "controllers/current_controller.h"
 #include "controllers/motion_controller.h"

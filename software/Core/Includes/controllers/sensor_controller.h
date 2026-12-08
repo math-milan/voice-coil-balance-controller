@@ -13,11 +13,11 @@
 #include "hardware/gpio_irq.h"
 #include "controllers/tmp_controller.h"
 #include "common/adc_accumulator.h"
-#include "controllers/motion_timing_config.h"
-#include "sensors/sensor_filter_config.h"
+#include "config/timing_config.h"
+#include "config/sensor_filter_config.h"
 
 /* Regelpfad (Motion-ISR) und Monitorpfad (Vordergrund), siehe
- * motion_timing_config.h und docs/sensor-filter-chain.md. */
+ * config/timing_config.h und docs/sensor-filter-chain.md. */
 #define SENSOR_CONTROLLER_MOTION_SAMPLE_RATE_HZ  MOTION_FS_HZ
 #define SENSOR_CONTROLLER_MONITOR_SAMPLE_RATE_HZ MONITOR_FS_HZ
 

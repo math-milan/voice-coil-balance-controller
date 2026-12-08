@@ -76,7 +76,7 @@
 #define MOTION_SPEED_FF_Q              26885LL
 
 /* Ein 100-Hz-Beobachter in einem 1-kHz-Build waere instabil. */
-#include "controllers/motion_timing_config.h"
+#include "config/timing_config.h"
 #if MOTION_OBS_FS_HZ != MOTION_FS_HZ
 #error "MOTION_OBS_* were designed for another motion rate: rerun tools/observer_design.py --fs"
 #endif

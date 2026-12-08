@@ -19,7 +19,7 @@
 #define SENSOR_FILTER_CONFIG_H_
 
 #include "common/filter.h"
-#include "controllers/motion_timing_config.h"
+#include "config/timing_config.h"
 
 /* Abtastrate des Monitorpfads. Alle Koeffizienten unten gelten fuer 100 Hz. */
 #define SENSOR_FILTER_FS_HZ            MONITOR_FS_HZ

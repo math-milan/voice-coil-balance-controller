@@ -9,7 +9,7 @@
 #include <string.h>
 
 #include "comm/comm_link.h"
-#include "controllers/motion_timing_config.h"
+#include "config/timing_config.h"
 #include "stm32f1xx_hal.h"
 
 /* Spaltennamen der CSV-Telemetrie (Reihenfolge = COMM_TELEMETRY_UPDATE). */

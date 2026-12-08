@@ -12,7 +12,7 @@
 #include "common/error_handler.h"
 #include "hardware/adc_acquisition.h"
 #include "hardware/motion_irq.h"
-#include "controllers/motion_timing_config.h"
+#include "config/timing_config.h"
 #include "hardware/led.h"
 #include "hardware/pwm.h"
 #include "comm/comm.h"

@@ -2,17 +2,10 @@
 #include "common/error_handler.h"
 #include "hardware/adc_acquisition.h"
 #include "hardware/gpio_pins.h"
+#include "config/irq_priorities.h"
 #include <stm32f1xx_hal_tim.h>
 
-// Trigger-Positionen in TIM1-Ticks (1 Tick = 13,9 ns); ARR = 3600 = Spitze
-#define ADC_SAMPLE_TICKS       333u  // 55,5 ADC-Takte = 4,625 µs
-#define ADC_LATENCY_TICKS       14u  // Schätzwert, per Edge-Scan kalibrieren
-#define SHUNT_LEAD_TICKS      (ADC_SAMPLE_TICKS + ADC_LATENCY_TICKS)
-#define CCR4_SHUNT_TRIGGER    (PWM_ARR - SHUNT_LEAD_TICKS)   // PWM2: steigende Flanke beim Hochzählen
-#define CCR3_REG_TRIGGER      (PWM_ARR - 125u)               // PWM1: steigende Flanke beim Herunterzählen
-#define PWM_CCR_MIN   100u
-#define PWM_CCR_MAX  2800u
-#define PWM_DEADTIME_REG 22u  /* 22 Timer-Ticks * 13,889 ns = 305,6 ns */
+/* PWM- und Triggerparameter: config/pwm_config.h (ueber hardware/pwm.h) */
 
 TIM_HandleTypeDef htim1;
 TIM_HandleTypeDef htim4;
@@ -71,7 +64,7 @@ static void PWM_CurrentControllerTimer_Init(void)
         Error_Handler(ERROR_PWM_INIT);
     }
 
-    HAL_NVIC_SetPriority(TIM4_IRQn, 2U, 0U);
+    HAL_NVIC_SetPriority(TIM4_IRQn, CURRENT_CTRL_TIM_IRQ_PRIORITY, 0U);
     HAL_NVIC_EnableIRQ(TIM4_IRQn);
 }
 

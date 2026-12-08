@@ -6,7 +6,7 @@
 #include <stdint.h>
 
 #include "controllers/sensor_controller.h"
-#include "controllers/supervisor_config.h"
+#include "config/supervisor_config.h"
 #include "common/runtime_config.h"
 
 typedef enum

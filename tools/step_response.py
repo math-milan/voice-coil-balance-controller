@@ -1,7 +1,7 @@
 """Sprungantwort-Messung vom STM32 mitschneiden, speichern und plotten.
 
 Der Versuch (Typ, Grundwert, Sprung, Abtastung) wird zur Compile-Zeit in
-software/Core/Includes/application/step_response_config.h festgelegt. Die
+software/Core/Includes/config/step_response_config.h festgelegt. Die
 Firmware startet ihn nach dem Anlauf selbst (optional periodisch wiederholt)
 und gibt die Daten als Block zwischen "#STEP_BEGIN" und "#STEP_END" aus.
 Dieses Skript sendet nichts, es hoert nur zu und speichert jeden

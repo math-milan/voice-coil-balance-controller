@@ -258,8 +258,9 @@ ungefähr ≥ 36° Phasen- und ≥ 8 dB Amplitudenreserve gleichzeitig.
 
 | Thema | Datei |
 |---|---|
-| Takte, Budgets, Prioritäten | `software/Core/Includes/controllers/motion_timing_config.h` |
-| Gains, Beobachter-Koeffizienten, Haltestrom, Stromgrenzen | `software/Core/Includes/controllers/controller_gains_config.h` |
+| Takte, Budgets | `software/Core/Includes/config/timing_config.h` |
+| Interrupt-Prioritäten | `software/Core/Includes/config/irq_priorities.h` |
+| Gains, Beobachter-Koeffizienten, Haltestrom, Stromgrenzen | `software/Core/Includes/config/controller_gains_config.h` |
 | Beobachter, Prädiktion, Regelgesetz, Rampe | `software/Core/Sources/controllers/motion_controller.c` |
 | Startmodus, Zustandsautomat, Motion-Interrupt | `software/Core/Sources/application/voice_coil_controller_application.c` |
 | Stromregler | `software/Core/Sources/controllers/current_controller.c` |

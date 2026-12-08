@@ -7,7 +7,8 @@
  *   RXNE : Byte in den RX-Ring
  * Pins/Takt: HAL_UART_MspInit (stm32f1xx_hal_msp.c).
  */
-#include "comm/comm_config.h"
+#include "config/comm_config.h"
+#include "config/irq_priorities.h"
 
 #if COMM_INTERFACE == COMM_INTERFACE_UART
 

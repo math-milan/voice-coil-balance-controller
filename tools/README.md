@@ -86,7 +86,7 @@ die Wippe (gemessen: +100 mA → 40,8° auf 43,8° in 140 ms).
 
 ### Variante A: Versuch zur Compile-Zeit, Mitschnitt mit `step_response.py`
 
-Der Versuch steht in `software/Core/Includes/application/step_response_config.h`
+Der Versuch steht in `software/Core/Includes/config/step_response_config.h`
 und wird mit der Firmware gebaut. Es muss kein Kommando gesendet werden
 (der Empfangsweg PC → STM32 wird dafür nicht gebraucht):
 
@@ -235,7 +235,7 @@ Weitere Kopfwerte: `status` (`OK`, `ABORTED_USER`, `ABORTED_SUPERVISOR`,
 
 Liest und setzt Parameter über `COMM_MSG_CONFIG_REQUEST` (Protokoll in
 `software/Core/Includes/controllers/comm_config_service.h`). Der Kanal hängt
-vom Firmware-Build ab (`COMM_INTERFACE` in `software/Core/Includes/comm/comm_config.h`):
+vom Firmware-Build ab (`COMM_INTERFACE` in `software/Core/Includes/config/comm_config.h`):
 
 ```
 python comm_config.py --port COM5 get
@@ -244,3 +244,23 @@ python comm_config.py --port COM5 limit max_abs_current_mA 4000
 python comm_config.py --port COM5 save
 python comm_config.py --can pcan:PCAN_USBBUS1 get     # CAN-Build, benötigt python-can
 ```
+
+## SYSID und Reglerauslegung (1 kHz)
+
+Die SYSID läuft im Motion-Takt (1 kHz). Sie zeichnet 8 Byte je Sample auf
+(`r_mA`, `i_cmd_mA`, `i_meas_mA`, `angle_raw_mdeg`); in den 12-KB-Puffer passen 3 Perioden zu 0,5 s.
+
+```powershell
+python tools/gen_multisine.py -o software/Core/Includes/application/sysid_multisine_table.h
+python tools/sysid_fit.py --port COM5 --count 3
+python tools/sysid_fit.py sysid_*.csv --resonances 2
+python tools/observer_design.py --fs 1000 --b 12275 --a1 19.67 --a0 -7.1 --t-ms 2.7 --vector software/tests/observer_vector.h
+```
+
+- `gen_multisine.py`: Defaults `--fs 1000 --n 500 --fmin 2 --fmax 100`. Die Firmware prüft `SYSID_MULTISINE_FS_HZ == MOTION_FS_HZ`.
+- `sysid_fit.py`: Modell mit 0–2 Resonanzen (`--resonances`, braucht scipy), `--f-max` Default 100 Hz.
+  Gibt Frequenz und Dämpfung jeder Resonanz aus, dazu, ob sie kollokiert ist, und eine fertige `observer_design.py`-Kommandozeile.
+- `observer_design.py`: Beobachter und Kp_i/Kd. Der Header-Block wird nach
+  `software/Core/Includes/config/controller_gains_config.h` übernommen. `--vector` erzeugt den Testvektor für
+  `software/tests/motion_controller_test.c`.
+- `comm_config.py ... motion stiffness|damping <Wert>` setzt Kp_i [mA/mdeg] bzw. Kd [mA/mdps] zur Laufzeit.

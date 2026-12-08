@@ -11,7 +11,7 @@
 #include "stm32f1xx_hal.h"
 #include <stdint.h>
 #include "common/adc_accumulator.h"
-#include "controllers/motion_timing_config.h"
+#include "config/timing_config.h"
 
 /* ------------------------------------------------------------------ */
 /* Indices into adc_regular[]                                          */

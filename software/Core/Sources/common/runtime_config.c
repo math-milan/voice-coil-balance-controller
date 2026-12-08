@@ -9,9 +9,9 @@
 
 #include <stddef.h>
 
-#include "common/calibration_config.h"
-#include "controllers/controller_gains_config.h"
-#include "controllers/supervisor_config.h"
+#include "config/calibration_config.h"
+#include "config/controller_gains_config.h"
+#include "config/supervisor_config.h"
 
 /* ------------------------------------------------------------------ */
 /* Defaults                                                            */

@@ -59,4 +59,25 @@ python tools/controller_data_logger.py --port COM5 --duration 30 --output test.c
 
 Ohne `--duration` läuft die Aufzeichnung bis Strg+C. Die CSV enthält neben den
 STM32-Werten einen Empfangszeitstempel des PCs sowie Soll-/Istwerte und
-Ausgänge der Positions-, Geschwindigkeits- und Stromregelung.
+Ausgänge der Positions- und Stromregelung (`u_p_mA`, `u_d_mA`, `obs_load_mA`,
+`obs_velocity_mdps`, `motion_wcet_us`).
+
+## Regelung
+
+Die Positionsregelung läuft mit 1 kHz im Motion-Interrupt, die Anzeige,
+Supervisor und Telemetrie mit 100 Hz im Vordergrund (siehe
+[docs/sensor-filter-chain.md](docs/sensor-filter-chain.md)). Regelgesetz:
+
+```
+i = i_halte(θ^) − d^ + Kp_i·(r − θ^p) − Kd·(ω^p − v_ff) + Kff·v_ff
+```
+
+Beobachter (θ, ω, Laststrom d) und Gains kommen aus `tools/observer_design.py`
+und stehen in `software/Core/Includes/config/controller_gains_config.h`.
+Kp_i und Kd lassen sich zur Laufzeit setzen
+(`python tools/comm_config.py --port COM5 motion stiffness 0.32`).
+
+Hinweis zur EEPROM-Formatversion 2: Ein Datensatz der Version 1 (alte
+Kaskaden-Gains Kp/Kv) wird abgelehnt. Die Defaults gelten dann, aber die
+Motorfreigabe bleibt gesperrt, bis der Datensatz neu gespeichert (`save`) oder
+akzeptiert (`accept`) wird.

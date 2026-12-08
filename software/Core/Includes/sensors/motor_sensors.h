@@ -6,7 +6,7 @@
 
 #include "common/filter.h"
 #include "common/calibration.h"
-#include "sensors/sensor_filter_config.h"
+#include "config/sensor_filter_config.h"
 
 /*
  * Gemeinsames Sensor-Modul fuer die Motor-Inputs:

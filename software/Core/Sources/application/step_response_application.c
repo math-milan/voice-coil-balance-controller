@@ -765,7 +765,7 @@ static void command_help(void)
           "#  STEP VOLT <base_duty> <step_duty> [decim=1] [pre=100] [samples=1500] [settle_ms=100]\r\n"
           "#  STEP CUR  <base_mA> <step_mA>     [decim=1] [pre=100] [samples=1500] [settle_ms=100]\r\n"
           "#  STEP MECH <base_mA> <step_mA>     [decim=20] [pre=100] [samples=1500] [settle_ms=1000]\r\n"
-          "#  SYSID <setpoint_mdeg> <amp_mA> [periods=5] [hold_ms=3000] [max_dev_mdeg=10000]\r\n"
+          "#  SYSID <setpoint_mdeg> <amp_mA> [periods=3] [hold_ms=3000] [max_dev_mdeg=10000]\r\n"
           "#  MECHOP <step_mA> [setpoint_mdeg=46000]   current step at the operating point, 10 kHz\r\n"
           "#  ABORT                      stop measurement, recorded data is still sent\r\n"
           "#  RESET                      clear supervisor trip (ERROR -> IDLE)\r\n"

@@ -33,12 +33,14 @@ Bewertet wird
 Modell aus einer SYSID-Datei (sysid_fit.py, Resonanzen mit --resonances) oder direkt:
 
     python observer_design.py sysid_sp46000_a40_20261207-195201.csv --t-ms 2.7
+    python observer_design.py --sysid-json sysid_fit.json     (sysid_fit.py --json, ggf. --sysid-index N)
     python observer_design.py --b 12275 --a1 19.7 --a0 -7.1 --t-ms 2.7
     python observer_design.py --b 12275 --a1 19.7 --a0 -7.1 --t-ms 2.7 --res 9.5 0.05 8.5 0.05
     python observer_design.py ... --fs 2000 --vector ../software/tests/observer_vector.h
 """
 
 import argparse
+import json
 import math
 import sys
 
@@ -518,6 +520,8 @@ def main():
     ap.add_argument("--q", type=int, default=24, choices=(24, 30), help="Q-Format der Beobachterkoeffizienten")
     ap.add_argument("--f-max", type=float, default=100.0, help="obere Fit-Frequenz bei CSV (1-kHz-SYSID)")
     ap.add_argument("--resonances", type=int, default=0, help="Resonanzen im SYSID-Fit (0..2)")
+    ap.add_argument("--sysid-json", help="Modell aus sysid_fit.py --json (Strecke, Totzeit, Resonanzen)")
+    ap.add_argument("--sysid-index", type=int, default=0, help="Eintrag in der JSON-Liste (Arbeitspunkt)")
     ap.add_argument("--b", type=float)
     ap.add_argument("--a1", type=float)
     ap.add_argument("--a0", type=float, default=0.0)
@@ -555,6 +559,12 @@ def main():
         import sysid_fit
         _, _, fit, _ = sysid_fit.analyze(args.csv, args.f_max, args.resonances)
         p = Plant(fit["b"], fit["a1"], fit["a0"], fit["T"], fit.get("res", ()))
+    elif args.sysid_json:
+        with open(args.sysid_json, encoding="utf-8") as src:
+            data = json.load(src)
+        entry = data[args.sysid_index] if isinstance(data, list) else data
+        m = entry["model"]
+        p = Plant(m["b"], m["a1"], m["a0"], m["T_s"], [tuple(r) for r in m["res"]])
     elif args.b and args.a1:
         p = Plant(args.b, args.a1, args.a0, 0.0027)
     else:

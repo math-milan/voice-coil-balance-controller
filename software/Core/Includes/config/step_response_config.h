@@ -133,10 +133,30 @@
 #ifndef SYSID_AUTO_SETPOINT_LIST
 #define SYSID_AUTO_SETPOINT_LIST   { 46000 }
 #endif
-/* Spitzenwert der Multisinus-Anregung auf dem Stromsollwert. Klein halten
- * (lineares Verhalten), aber deutlich ueber dem Stromrauschen. */
+/* Spitzenwert der Multisinus-Anregung r auf dem Stromsollwert.
+ * Der Stromsollwert i_cmd = Haltestrom + S*r darf NICHT durch 0 mA gehen
+ * (Aufgabe 1b: ~40 ms Verzug am Nulldurchgang der Spulenkraft, Lose bzw.
+ * Totzone). Der Regelkreis ueberhoeht die Anregung: S = 1/(1+L) hat
+ * Ms ~ 1.6, und die Tabelle hat Crestfaktor 1.72, also
+ *     max |i_cmd - Haltestrom| ~ 1.76 * Amplitude   (gerechnet, Beobachter-Regler)
+ * Haltestrom bei 46 deg: 35..40 mA gemessen (MECH_OP), 25 mA laut Kennlinie.
+ * Mit 40 mA lief der Sollwert bis -35 mA; mit 15 mA bleibt er bei 35 mA
+ * Haltestrom nominal >= 9 mA. Dazu kommt das Reglerrauschen (~9 mA rms), deshalb
+ * zusaetzlich SYSID_MIN_COMMAND_MA (Untergrenze) und die Pruefung der Haltephase
+ * (tools/hold_check.py). Folge: Anregung je Linie nur ~2.6 mA (SNR bei 100 Hz < 1 je Lauf, bei 50 Hz
+ * ~1.6): mehrere Laeufe mitteln (sysid_fit.py --combine) oder Teilband messen,
+ * siehe docs/arbeitspaket-bandbreite-5x.md, Messanleitung Aufgabe 2.
+ * Die Ausgabe meldet command_min_mA / zero_crossing; sysid_fit.py warnt. */
 #ifndef SYSID_AUTO_AMPLITUDE_MA
-#define SYSID_AUTO_AMPLITUDE_MA    40
+#define SYSID_AUTO_AMPLITUDE_MA    15
+#endif
+/* Untergrenze des Stromsollwerts (Regler + Anregung) waehrend der Anregung in mA.
+ * Haelt die Spulenkraft einseitig (Aufgabe 1b: Lose am Nulldurchgang); der
+ * Regler-Stromrauschen (~9 mA rms bei 7 mdeg) laesst den Sollwert sonst auch
+ * bei kleiner Amplitude gelegentlich unter 0 mA fallen. Eingriffe werden gezaehlt
+ * (command_clamped im Kopf, sysid_fit.py warnt ab ~2 %). 0 = aus (Nulldurchgang erlaubt). */
+#ifndef SYSID_MIN_COMMAND_MA
+#define SYSID_MIN_COMMAND_MA       5
 #endif
 /* Aufgezeichnete Perioden zu je 0.5 s (1 kHz, N = 500). Max. 3 wegen des
  * 12-KB-Puffers (8 Byte je Sample = 1536 Samples); fuer feinere Aufloesung

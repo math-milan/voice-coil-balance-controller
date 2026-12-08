@@ -92,6 +92,14 @@ typedef struct
     int32_t damping_kp_q16;     /* Kd [mA/mdps] Q16 */
     int32_t feedforward_mA;
 
+    /* Stromsollwert (Regler + Anregung) waehrend RECORD, ungekuerzt: geht er durch
+     * 0 mA, wechselt die Spulenkraft das Vorzeichen (Lose/Totzone, Aufgabe 1b).
+     * Wird im Kopf der Ausgabe als command_min/max_mA und zero_crossing gemeldet. */
+    int32_t command_min_mA;
+    int32_t command_max_mA;
+    uint32_t command_nonpositive_count;  /* Samples mit Stromsollwert <= 0 (nach der Begrenzung) */
+    uint32_t command_clamped_count;      /* Samples, die auf SYSID_MIN_COMMAND_MA angehoben wurden */
+
     bool dump_active;
     uint32_t dump_phase;
     uint32_t dump_index;

@@ -14,6 +14,7 @@
 #include <stdio.h>
 
 #include "application/step_response.h"
+#include "config/step_response_config.h"
 #include "application/sysid_multisine_table.h"
 #include "config/controller_gains_config.h"
 #include "config/timing_config.h"
@@ -117,6 +118,10 @@ bool SYSID_START(sysid_t *inst, const sysid_config_t *cfg, const sensor_data_t *
     inst->cfg = *cfg;
     inst->abort_reason = SYSID_ABORT_NONE;
     inst->count = 0U;
+    inst->command_min_mA = INT32_MAX;
+    inst->command_max_mA = INT32_MIN;
+    inst->command_nonpositive_count = 0U;
+    inst->command_clamped_count = 0U;
     inst->phase = 0U;
     inst->hold_left = (cfg->hold_ms * MOTION_FS_HZ) / 1000U;
     inst->settle_left = SYSID_MULTISINE_PERIOD;
@@ -133,6 +138,7 @@ int32_t SYSID_UPDATE(sysid_t *inst,
                      bool at_setpoint)
 {
     int32_t r;
+    int32_t command;
     int32_t deviation;
 
     if ((inst == NULL) || (sensors == NULL) || !SYSID_IS_ACTIVE(inst))
@@ -165,6 +171,20 @@ int32_t SYSID_UPDATE(sysid_t *inst,
 
     r = excitation_mA(inst);
 
+    /* Einseitiger Strom: Der Stromsollwert (Regler + Anregung) darf SYSID_MIN_COMMAND_MA
+     * nicht unterschreiten, damit die Spulenkraft nie das Vorzeichen wechselt
+     * (Lose am Nulldurchgang, Aufgabe 1b). Aufgezeichnet wird der begrenzte Wert,
+     * die Zahl der Eingriffe steht im Kopf der Ausgabe (command_clamped). */
+    command = controller_mA + r;
+    if (command < SYSID_MIN_COMMAND_MA)
+    {
+        command = SYSID_MIN_COMMAND_MA;
+        if (inst->state == SYSID_STATE_RECORD)
+        {
+            inst->command_clamped_count++;
+        }
+    }
+
     if (inst->state == SYSID_STATE_SETTLE)
     {
         if (inst->settle_left > 0U)
@@ -181,9 +201,21 @@ int32_t SYSID_UPDATE(sysid_t *inst,
         sysid_sample_t *dst = &inst->buffer[inst->count];
 
         dst->excitation_mA = clamp_i16(r);
-        dst->command_mA = clamp_i16(controller_mA + r);
+        dst->command_mA = clamp_i16(command);
         dst->current_mA = clamp_i16(sensors->current_mA);
         dst->angle_raw_mdeg = clamp_i16(deviation);
+        if (command < inst->command_min_mA)
+        {
+            inst->command_min_mA = command;
+        }
+        if (command > inst->command_max_mA)
+        {
+            inst->command_max_mA = command;
+        }
+        if (command <= 0)
+        {
+            inst->command_nonpositive_count++;
+        }
         inst->count++;
         if (inst->count >= (inst->cfg.periods * SYSID_MULTISINE_PERIOD))
         {
@@ -192,7 +224,7 @@ int32_t SYSID_UPDATE(sysid_t *inst,
     }
 
     inst->phase = (inst->phase + 1U) % SYSID_MULTISINE_PERIOD;
-    return controller_mA + r;
+    return command;
 }
 
 void SYSID_ABORT(sysid_t *inst, sysid_abort_reason_t reason)
@@ -268,10 +300,28 @@ bool SYSID_DUMP_UPDATE(sysid_t *inst)
                               (long)inst->vbus_mV, (long)inst->mosfet_temperature_mC);
             break;
         case 7U:
+            /* Nulldurchgang des Stromsollwerts (nur sinnvoll, wenn aufgezeichnet wurde) */
+            if (inst->count > 0U)
+            {
+                length = snprintf(line, sizeof(line),
+                                  "#command_min_mA=%ld\r\n#command_max_mA=%ld\r\n#zero_crossing=%d\r\n",
+                                  (long)inst->command_min_mA, (long)inst->command_max_mA,
+                                  (inst->command_nonpositive_count > 0U) ? 1 : 0);
+            }
+            else
+            {
+                length = snprintf(line, sizeof(line), "#zero_crossing=0\r\n");
+            }
+            break;
+        case 8U:
+            length = snprintf(line, sizeof(line), "#command_clamped=%lu\r\n#min_command_mA=%ld\r\n",
+                              (unsigned long)inst->command_clamped_count, (long)SYSID_MIN_COMMAND_MA);
+            break;
+        case 9U:
             length = snprintf(line, sizeof(line),
                               "index,r_mA,i_cmd_mA,i_meas_mA,angle_raw_mdeg\r\n");
             break;
-        case 8U:
+        case 10U:
             if (inst->dump_index < inst->count)
             {
                 const sysid_sample_t *s = &inst->buffer[inst->dump_index];
@@ -310,7 +360,7 @@ bool SYSID_DUMP_UPDATE(sysid_t *inst)
         inst->state = SYSID_STATE_IDLE;
         return false;
     }
-    if (inst->dump_phase == 8U)
+    if (inst->dump_phase == 10U)
     {
         inst->dump_index++;
     }

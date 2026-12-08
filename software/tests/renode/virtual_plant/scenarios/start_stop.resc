@@ -1,0 +1,13 @@
+:name: start_stop
+:description: Start mit stehendem Modell, Brueckenaktivierung und -abschaltung
+: Start: Filter mit dem ersten Messwert vorgeladen, kein Winkel-/Geschwindigkeitssprung.
+: 1.5 s: VBUS faellt auf 12 V (Unterspannung) -> Supervisor schaltet die Bruecke ab.
+: app: motor
+
+plant HoldAngleMdeg 46000
+emulation RunFor "0.3"
+plant ReleaseAngle
+emulation RunFor "1.2"
+plant VbusV 12.0
+emulation RunFor "0.5"
+runMacro $finish

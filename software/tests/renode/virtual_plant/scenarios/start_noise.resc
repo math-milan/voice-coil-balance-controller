@@ -1,0 +1,13 @@
+:name: start_noise
+:description: Start mit ADC-Rauschen (2 LSB) ab Reset
+: Bekannter Befund (docs/virtual-plant-renode.md): der Start verlangt
+: angle_velocity_mdps == 0 exakt (motor_controller_update_initiated). Mit
+: Messrauschen wird das nie erfuellt -> nach SENSOR_STARTUP_TIMEOUT_MS
+: Error_Handler(ERROR_INIT_TIME_OUT), Firmware steht.
+: app: motor
+: expect: xfail
+
+plant AdcNoiseLsb 2.0
+plant HoldAngleMdeg 46000
+emulation RunFor "1.5"
+runMacro $finish

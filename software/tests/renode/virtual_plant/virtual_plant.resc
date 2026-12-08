@@ -1,0 +1,34 @@
+:name: VCB virtual plant
+:description: STM32F103-Firmware (unveraendertes ELF) mit virtueller Strecke
+:
+: Erwartete Variablen (setzt run_virtual_plant.ps1 in <out>.run.resc):
+:   $plantcs    virtual_plant.cs
+:   $mcurepl    stm32f103_virtual_plant.repl
+:   $elf        Firmware-ELF
+:   $plantrepl  erzeugte Repl mit der Plant (enthaelt den Pfad zu plant_params.json)
+:   $probes     erzeugte Resc mit Firmware-Probes (Adressen aus dem ELF)
+:   $plantlog   CSV-Log der Plant
+:   $uartlog    Rohdaten USART3 (Transportrahmen der seriellen Telemetrie)
+:   $summary    JSON-Zusammenfassung am Szenarioende
+: Danach wird das Szenario (scenarios/*.resc) eingebunden.
+
+include $plantcs
+
+mach create "vcb"
+machine LoadPlatformDescription $mcurepl
+machine LoadPlatformDescription $plantrepl
+
+logLevel 3
+emulation SetGlobalQuantum "0.00001"
+
+sysbus LoadELF $elf
+usart3 CreateFileBackend $uartlog true
+
+plant OpenLog $plantlog
+include $probes
+
+macro finish
+"""
+plant WriteSummary $summary
+plant CloseLog
+"""

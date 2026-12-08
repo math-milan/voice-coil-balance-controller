@@ -1,0 +1,17 @@
+:name: adc_noise
+:description: ADC-Rauschen (2 LSB), Offset (+3 LSB) und Abtastjitter (20 us)
+: Fehlerbilder ohne Sampleverlust: adc_samples_missed muss 0 bleiben,
+: die Regelung muss den Sollwinkel halten.
+: Offset und Jitter liegen ab Reset an (der Shunt-Offset geht damit in die
+: Nullstromkalibrierung ein); das Rauschen wird erst nach dem Start (RUN)
+: zugeschaltet - Start mit Rauschen siehe start_noise.
+: app: motor
+
+plant AdcOffsetLsb 3.0
+plant AdcJitterUs 20.0
+plant HoldAngleMdeg 46000
+emulation RunFor "0.3"
+plant AdcNoiseLsb 2.0
+plant ReleaseAngle
+emulation RunFor "2.7"
+runMacro $finish

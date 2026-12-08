@@ -97,6 +97,51 @@ static void test_validation_rejects(void)
     CHECK(!RUNTIME_CONFIG_VALIDATE(&cfg));
 }
 
+/* Nullpunkt und relative Winkelgrenzen (Format 3). */
+static void test_zero_angle(void)
+{
+    sim_eeprom_t e; config_store_t s; runtime_config_t cfg, out;
+
+    RUNTIME_CONFIG_GET_DEFAULTS(&cfg);
+    CHECK(cfg.limits.min_angle_mdeg < 0);
+    CHECK(cfg.limits.max_angle_mdeg > 0);
+
+    /* Nullpunkt muss im Band liegen: min < 0 < max. */
+    cfg.limits.min_angle_mdeg = 1000;
+    CHECK(!RUNTIME_CONFIG_VALIDATE(&cfg));
+    RUNTIME_CONFIG_GET_DEFAULTS(&cfg);
+    cfg.limits.max_angle_mdeg = 0;
+    CHECK(!RUNTIME_CONFIG_VALIDATE(&cfg));
+
+    /* Absolutes Band darf den Winkelbereich nicht verlassen. */
+    RUNTIME_CONFIG_GET_DEFAULTS(&cfg);
+    cfg.zero_angle_mdeg = RUNTIME_CONFIG_MAX_ANGLE_ABS_MDEG;
+    CHECK(!RUNTIME_CONFIG_VALIDATE(&cfg));
+    cfg.zero_angle_mdeg = -RUNTIME_CONFIG_MAX_ANGLE_ABS_MDEG - 1;
+    CHECK(!RUNTIME_CONFIG_VALIDATE(&cfg));
+    cfg.zero_angle_mdeg = -12345;
+    CHECK(RUNTIME_CONFIG_VALIDATE(&cfg));
+    CHECK(RUNTIME_CONFIG_VALIDATE_ZERO_ANGLE(50000, &cfg.limits));
+    CHECK(!RUNTIME_CONFIG_VALIDATE_ZERO_ANGLE(50000, NULL));
+
+    /* Roundtrip ueber den Store; Stall-Zeit als u16. */
+    cfg.zero_angle_mdeg = 47250;
+    cfg.limits.limit_stall_time_ms = RUNTIME_CONFIG_MAX_STALL_TIME_MS;
+    sim_init(&e); store_init(&s, &e);
+    CHECK(CONFIG_STORE_SAVE(&s, &cfg) == CONFIG_STORE_OK);
+    store_init(&s, &e);
+    CHECK(CONFIG_STORE_LOAD(&s, &out) == CONFIG_STORE_OK);
+    CHECK(out.zero_angle_mdeg == 47250);
+    CHECK(out.limits.limit_stall_time_ms == RUNTIME_CONFIG_MAX_STALL_TIME_MS);
+    CHECK(out.limits.min_angle_mdeg == cfg.limits.min_angle_mdeg);
+    CHECK(out.limits.max_angle_mdeg == cfg.limits.max_angle_mdeg);
+
+    /* Datensatz der alten Formatversion 2 wird abgelehnt. */
+    e.mem[2] = 2U;
+    store_init(&s, &e);
+    CHECK(CONFIG_STORE_LOAD(&s, &out) == CONFIG_STORE_VERSION);
+}
+
 static void test_empty_and_roundtrip(void)
 {
     sim_eeprom_t e; config_store_t s; runtime_config_t cfg, out;
@@ -152,7 +197,7 @@ static void test_power_loss(void)
 
     RUNTIME_CONFIG_GET_DEFAULTS(&a);
     b = a;
-    b.speed_gains.kp_q16 = 999;
+    b.damping_gains.kp_q16 = 999;
 
     sim_init(&ref); store_init(&s, &ref);
     CHECK(CONFIG_STORE_SAVE(&s, &a) == CONFIG_STORE_OK);
@@ -181,9 +226,9 @@ static void test_power_loss(void)
         store_init(&t, &e);
         CHECK(CONFIG_STORE_LOAD(&t, &out) == CONFIG_STORE_OK);
         if (cut == (int)total_bytes)
-            CHECK(out.speed_gains.kp_q16 == 999);
+            CHECK(out.damping_gains.kp_q16 == 999);
         else
-            CHECK(out.speed_gains.kp_q16 == a.speed_gains.kp_q16);
+            CHECK(out.damping_gains.kp_q16 == a.damping_gains.kp_q16);
     }
 }
 
@@ -191,6 +236,7 @@ int main(void)
 {
     test_defaults_valid();
     test_validation_rejects();
+    test_zero_angle();
     test_empty_and_roundtrip();
     test_crc_and_version();
     test_power_loss();

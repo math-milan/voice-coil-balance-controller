@@ -14,10 +14,17 @@
 #define SUPERVISOR_OVERCURRENT_CONFIRM_SAMPLES 3
 #define SUPERVISOR_MOTION_CONFIRM_SAMPLES    2
 
-#define SUPERVISOR_MIN_ANGLE_MDEG           42000
-#define SUPERVISOR_MAX_ANGLE_MDEG           60000
 /*
- * Fehler 1: Ausserhalb [MIN, MAX] und Bewegung NACH AUSSEN schneller als
+ * Erlaubter Winkelbereich RELATIV zum Nullpunkt (Sollwinkel der Wippe,
+ * runtime_config_t.zero_angle_mdeg, im EEPROM, Default CAL_ZERO_ANGLE_MDEG).
+ * Absolut gilt [zero + MIN_REL, zero + MAX_REL]; verschiebt sich das
+ * Winkelsignal, wird nur der Nullpunkt neu eingestellt und das Band wandert
+ * mit (application/zero_point_setup.h). MIN_REL < 0 < MAX_REL.
+ */
+#define SUPERVISOR_MIN_ANGLE_REL_MDEG       (-4000)
+#define SUPERVISOR_MAX_ANGLE_REL_MDEG       14000
+/*
+ * Fehler 1: Ausserhalb [MIN, MAX] (relativ zum Nullpunkt) und Bewegung NACH AUSSEN schneller als
  * dieser Wert -> sofortige Abschaltung. Rueckbewegung zum Bereich hin wird
  * nicht bewertet, egal wie schnell. Nur bei aktivem Antrieb (drive_active):
  * das Zurueckfallen auf den Anschlag nach dem Abschalten ist kein Fehler.
@@ -54,8 +61,8 @@
 #error "SUPERVISOR_MIN_VBUS_MV must be lower than SUPERVISOR_MAX_VBUS_MV"
 #endif
 
-#if SUPERVISOR_MIN_ANGLE_MDEG >= SUPERVISOR_MAX_ANGLE_MDEG
-#error "SUPERVISOR_MIN_ANGLE_MDEG must be lower than SUPERVISOR_MAX_ANGLE_MDEG"
+#if (SUPERVISOR_MIN_ANGLE_REL_MDEG >= 0) || (SUPERVISOR_MAX_ANGLE_REL_MDEG <= 0)
+#error "SUPERVISOR_MIN_ANGLE_REL_MDEG must be < 0 < SUPERVISOR_MAX_ANGLE_REL_MDEG (zero point inside the band)"
 #endif
 
 #if (SUPERVISOR_ANGLE_SOURCE < 0) || (SUPERVISOR_ANGLE_SOURCE > 2)

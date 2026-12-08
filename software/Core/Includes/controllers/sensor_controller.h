@@ -13,8 +13,13 @@
 #include "hardware/gpio_irq.h"
 #include "controllers/tmp_controller.h"
 #include "common/adc_accumulator.h"
+#include "controllers/motion_timing_config.h"
+#include "sensors/sensor_filter_config.h"
 
-#define SENSOR_CONTROLLER_MOTION_SAMPLE_RATE_HZ 100U
+/* Regelpfad (Motion-ISR) und Monitorpfad (Vordergrund), siehe
+ * motion_timing_config.h und docs/sensor-filter-chain.md. */
+#define SENSOR_CONTROLLER_MOTION_SAMPLE_RATE_HZ  MOTION_FS_HZ
+#define SENSOR_CONTROLLER_MONITOR_SAMPLE_RATE_HZ MONITOR_FS_HZ
 
 
 /**
@@ -27,21 +32,23 @@
 typedef struct
 {
     /**
-     * @brief Winkel nach Nullpunktkorrektur [mdeg].
+     * @brief Winkel nach Nullpunktkorrektur, Monitorpfad (100 Hz, Winkel-IIR) [mdeg].
      * @details Min.: -360000, Max.: 360000 (bei Sin/Cos nach Nullpunktsetzung).
+     *          Fuer Anzeige, Supervisor und Telemetrie; nicht im Regelpfad.
      */
     int32_t angle_mdeg;
 
     /**
-     * @brief Ungefilterter Winkel (nur Blockmittel 10 ms) nach Nullpunktkorrektur [mdeg].
-     * @details Messgroesse des Zustandsbeobachters im Motion-Controller; gleicher
-     *          Bezug wie angle_mdeg, aber ohne Winkel-IIR (kein Filterverzug).
+     * @brief Ungefilterter Winkel (nur Blockmittel 1 ms) nach Nullpunktkorrektur [mdeg].
+     * @details Regelpfad (MOTION_FS_HZ, Motion-ISR): Messgroesse des
+     *          Zustandsbeobachters; gleicher Bezug wie angle_mdeg, aber ohne
+     *          Winkel-IIR (kein Filterverzug).
      */
-    int32_t angle_raw_mdeg;
+    volatile int32_t angle_raw_mdeg;
 
     /**
-     * @brief Winkelgeschwindigkeit [mdps].
-     * @details Min.: -180000000, Max.: 179999000 bei dt_ms >= 1; der Bereich
+     * @brief Winkelgeschwindigkeit, Monitorpfad (100 Hz) [mdps].
+     * @details Min.: -180000000, Max.: 179999000 bei dt >= 1 ms; der Bereich
      *          skaliert mit dem Abtastintervall.
      */
     int32_t angle_velocity_mdps;
@@ -51,6 +58,16 @@ typedef struct
      * @details Kalibrierter Messbereich: Min. -30000, Max. 30000.
      */
     volatile int32_t current_mA;
+
+    /**
+     * @brief Gewicht auf der Tauchspule, Monitorpfad (100 Hz) [mg].
+     * @details Aus Strom und Winkel nach dem MATLAB-Modell
+     *          m = ((15.7 + 10*phi) * I * 0.09 + 0.2049 * 9.81 * 0.09) / (9.81 * 0.18),
+     *          phi [rad] relativ zum Nullpunkt (SENSOR_CONTROLLER_SET_ZERO_ANGLE),
+     *          danach gleitender Mittelwert ueber SENSOR_FILTER_WEIGHT_MA_LEN
+     *          Samples. Gueltig erst, wenn das Fenster einmal voll ist.
+     */
+    int32_t weight_mg;
 
     /**
      * @brief PT1000-Temperatur [cdeg].
@@ -104,16 +121,24 @@ typedef struct
      */
     uint32_t menu_index_count;
 
-    /* ADC/DMA source sequence and derived motion-sample freshness. */
-    uint32_t adc_sample_sequence;
-    uint32_t adc_sample_timestamp;
-    uint32_t adc_samples_missed;
-    uint32_t motion_sample_sequence;
+    /* Regelpfad (Motion-ISR): Sequenz des letzten ADC-Samples, DWT-Zeitstempel
+     * des zuletzt verarbeiteten Blocks, Zaehler. */
+    volatile uint32_t adc_sample_sequence;
+    volatile uint32_t adc_sample_timestamp;
+    volatile uint32_t adc_samples_missed;     /* per DWT-Zeitstempel erkannte Verluste */
+    volatile uint32_t motion_blocks_skipped;  /* Bloecke, die der Motion-Takt verpasst hat */
+    volatile uint32_t motion_sample_sequence; /* je Motion-Takt (MOTION_FS_HZ) */
+
+    /* Monitorpfad (Vordergrund, MONITOR_FS_HZ). */
+    uint32_t monitor_sample_sequence;
+    uint32_t monitor_sample_timestamp;        /* DWT-Zeitstempel des letzten Samples im Block */
 
     volatile bool ov_irq_flag;
 
-    bool angle_valid;
+    volatile bool angle_raw_valid;            /* Regelpfad */
+    bool angle_valid;                         /* Monitorpfad */
     volatile bool current_valid;
+    bool weight_valid;
     bool pt1000_valid;
     bool mosfet_temperature_valid;
     bool vbus_valid;
@@ -133,13 +158,29 @@ typedef struct
 
     tmp_controller_t tmp;    /* TMP102 (MOSFET-Temperatur), asynchron ueber I2C */
 
+    /* Gleitender Mittelwert des Gewichts (Monitorpfad). */
+    int32_t  weight_ma_buf[SENSOR_FILTER_WEIGHT_MA_LEN];
+    int64_t  weight_ma_sum;
+    uint16_t weight_ma_index;
+    uint16_t weight_ma_count;
+    int32_t  weight_zero_angle_mdeg;  /* Nullpunkt (Waagerechte), phi = 0 im Modell */
+
     sensor_data_t data;
 
-    uint32_t last_motion_tick;   /* Zeitstempel des letzten Winkel-/Geber-Updates (HAL_GetTick) */
-    uint32_t last_adc_sequence;          /* Sequenz des letzten Samples im zuletzt verarbeiteten Block */
+    /* Regelpfad (nur Motion-ISR) */
+    uint32_t motion_blocks_taken;        /* blocks_completed des zuletzt abgeholten Blocks */
     uint32_t last_adc_block_timestamp;   /* DWT-Zeitstempel des letzten Samples im letzten Block */
     bool     adc_block_started;          /* erster Block nach dem Start ist nur Referenz */
+    adc_acc_block_t monitor_acc;         /* Summe der Regelpfad-Bloecke fuer den Monitorpfad */
+    uint32_t monitor_acc_blocks;
+
+    /* Uebergabe Monitor-Block ISR -> Vordergrund (Seqlock: ungerade = wird geschrieben). */
+    volatile adc_acc_block_t monitor_block;
+    volatile uint32_t monitor_block_seq;
+    uint32_t monitor_block_taken_seq;    /* nur Vordergrund */
+
     adc_accumulator_t raw_acc;           /* Akkumulator fuer SENSOR_CONTROLLER_UPDATE_RAW() */
+    uint32_t raw_blocks_taken;
 
 } sensor_controller_t;
 
@@ -150,22 +191,28 @@ typedef struct
 /// @return false bei ungueltigen Parametern
 bool SENSOR_CONTROLLER_INIT(sensor_controller_t *inst, I2C_HandleTypeDef *hi2c);
 
-/* Alle 10 ms: holt die in der ADC-ISR aufaddierten Blocksummen ab (alle
- * 10-kHz-Samples, keine Luecken) und aktualisiert die Sensoren aus den
- * Blockmitteln. adc_samples_missed zaehlt per DWT-Zeitstempel erkannte Verluste. */
+/* Regelpfad, im Motion-Takt (ISR) aufrufen: holt den fertigen ADC-Block
+ * (ADC_SAMPLES_PER_MOTION Samples) ab, berechnet angle_raw_mdeg und sammelt
+ * die Bloecke fuer den Monitorpfad. Liefert true bei neuem Motion-Sample
+ * (motion_sample_sequence erhoeht). */
+bool SENSOR_CONTROLLER_MOTION_UPDATE(sensor_controller_t *inst);
+
+/* Monitorpfad, im Vordergrund aufrufen: verarbeitet einen fertigen
+ * Monitor-Block (MONITOR_DECIMATION Motion-Bloecke) mit Winkel-IIR,
+ * LS-Ableitung, PT1, PT1000, VBUS und Encoder; aktualisiert den Menue-Geber. */
 void SENSOR_CONTROLLER_UPDATE(sensor_controller_t *inst);
 
 /* Einzelne Rohwerte einspeisen (Tests/Diagnose); laeuft durch dieselbe
- * Akkumulator-/Dezimierungskette, verarbeitet wird alle 10 ms. */
+ * Kette: je ADC_SAMPLES_PER_MOTION Werte ein Regelpfad-Sample, je
+ * MONITOR_DECIMATION davon ein Monitor-Sample. */
 void SENSOR_CONTROLLER_UPDATE_RAW(sensor_controller_t *inst,
                                   uint16_t adc_angle_a,
                                   uint16_t adc_angle_b,
                                   uint16_t adc_pt1000,
                                   uint16_t adc_vbus);
 
-/// @brief 
-/// @param inst 
-/// @return 
+/// @brief Kopie der Messwerte. Felder des Regelpfads (volatile) koennen dabei
+///        aus verschiedenen Motion-Takten stammen; jedes Feld fuer sich ist konsistent.
 sensor_data_t SENSOR_CONTROLLER_GET_DATA(sensor_controller_t *inst);
 
 /// @brief Uebernimmt den gemessenen Strom aus dem Stromregler.
@@ -173,19 +220,23 @@ sensor_data_t SENSOR_CONTROLLER_GET_DATA(sensor_controller_t *inst);
 /// @param current_mA Kalibrierter Strom in mA
 void SENSOR_CONTROLLER_SET_CURRENT(sensor_controller_t *inst, int32_t current_mA);
 
+/// @brief Setzt den Nullpunkt (Waagerechte) fuer die Gewichtsberechnung;
+///        phi im Modell = angle_mdeg - zero_angle_mdeg.
+void SENSOR_CONTROLLER_SET_ZERO_ANGLE(sensor_controller_t *inst, int32_t zero_angle_mdeg);
+
 /// @brief Niedrig priorisiertes Update: treibt den TMP-Controller und
 ///        uebernimmt die MOSFET-Temperatur (nicht blockierend).
 void SENSOR_CONTROLLER_UPDATE_SLOW(sensor_controller_t *inst);
+
+/* Nur blockgemittelter (nicht IIR-gefilterter) Winkel des Regelpfads (1 ms),
+ * gleiche Skala wie data.angle_mdeg (Nullpunkt und Uebersetzung Geber -> Wippe). */
+int32_t SENSOR_CONTROLLER_GET_RAW_ANGLE_MDEG(const sensor_controller_t *inst);
 
 /// @brief Rechnet einen (gemittelten) Rohwert des analogen Winkelgebers in
 ///        den Wippenwinkel um, wie er in sensor_data_t::angle_mdeg erscheint
 ///        (Kalibrierung, Nullpunkt, Uebersetzung; ohne Eingangsfilter).
 /// @param raw_x8 ADC-Rohwert Kanal A mal 8 (3 Nachkommabits durch Mittelung)
 /// @return Winkel [mdeg]
-/* Nur blockgemittelter (nicht IIR-gefilterter) Winkel, gleiche Skala wie
- * data.angle_mdeg (Nullpunkt und Uebersetzung Geber -> Wippe). */
-int32_t SENSOR_CONTROLLER_GET_RAW_ANGLE_MDEG(const sensor_controller_t *inst);
-
 int32_t SENSOR_CONTROLLER_ANGLE_RAW_X8_TO_MDEG(const sensor_controller_t *inst, int32_t raw_x8);
 
 #endif

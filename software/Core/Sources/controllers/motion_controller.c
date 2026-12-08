@@ -2,83 +2,96 @@
 
 #include <stddef.h>
 
+#include "common/calibration_config.h"
 #include "controllers/controller_gains_config.h"
+#include "controllers/motion_timing_config.h"
 
 /*
  * Positionsregelung mit Zustandsbeobachter und Stoergroessenaufschaltung
- * (Arbeitspaket docs/arbeitspaket-regler-dynamik-lastsprung.md).
+ * (docs/arbeitspaket-regler-dynamik-lastsprung.md, Umstellung auf 1 kHz:
+ * docs/arbeitspaket-bandbreite-5x-code.md C4/C5).
  *
- * Vorher: Positions-P -> Drehzahl-P auf der LS-Geschwindigkeit (+ PT1) und ein
- * langsamer Haltestrom-Integrator (+-200 mA). Der Verzug der Geschwindigkeits-
- * schaetzung (~30 ms) begrenzte Kv auf ~0.0006 mA/mdps; eine Last wurde nur
- * ueber den Integrator (Ti ~ 1 s, max. 200 mA) abgefangen. Das war auch die
- * beobachtete "Strombegrenzung bei ~200 mA" (Integrator 200 + Kennlinie ~25
- * + gesaettigter Drehzahl-P ~10 mA).
- *
- * Jetzt (alle 10 ms):
+ * Bis 12/2026: 100 Hz im Vordergrund, Kaskade Kv * (Kp * e + v_ff - omega^p).
+ * Jetzt (alle 1/MOTION_FS_HZ im Motion-Interrupt):
  *   1. Beobachter, Modell aus der SYSID (tools/observer_design.py):
  *        x = [theta, omega, d],  omega' = b (u - i_halte + d) - a1 omega
- *      Messung: Rohwinkel (Blockmittel, ohne IIR), Eingang: der vor D+1 Takten
- *      ausgegebene Strom (Totzeit der Strecke ~20 ms). Stromschaetzer-Form:
+ *      Messung: Rohwinkel (1-ms-Blockmittel, ohne IIR), Eingang: der vor D+1
+ *      Takten ausgegebene Strom. Stromschaetzer-Form:
  *        x^- = A x^ + B u[k-1-D],   x^ = x^- + L (y - theta^-)
  *   2. Praediktion um MOTION_OBS_PREDICT_SAMPLES Takte mit den schon
  *      ausgegebenen, noch nicht wirksamen Stroemen.
- *   3. u = i_halte(theta) - d^ + Kv (Kp (r - theta^p) + v_ff - omega^p) + Kff v_ff
+ *   3. i = i_halte(theta^) - d^ + Kp_i (r - theta^p) - Kd (omega^p - v_ff) + Kff v_ff
  *
- * d^ ersetzt den Haltestrom-Integrator: stationaer ist omega^ = 0, also
- * u = i_halte - d^ und damit theta = r. Der Beobachter bekommt den begrenzten
- * Strom; laeuft der Strom in die Grenze, bleibt d^ richtig (kein Windup).
+ * Kp_i und Kd wirken direkt auf den Strom (keine Geschwindigkeitsbegrenzung
+ * mehr dazwischen); es bleibt nur die Strombegrenzung
+ * [MOTION_CURRENT_MIN_MA, MOTION_CURRENT_MAX_MA]. Der Beobachter bekommt den
+ * begrenzten Strom; laeuft der Strom in die Grenze, bleibt d^ richtig (kein
+ * Windup). Stationaer ist omega^ = 0, also i = i_halte - d^ und theta = r.
  *
- * Rechnung: Zustaende int64 in Q16, Modell- und Beobachter-Koeffizienten Q24
- * (Vorschlag aus dem Arbeitspaket). Bei 100 Hz ist int64 unkritisch; die
- * 32-Bit-only-Regel gilt fuer den 10-kHz-Stromregler.
+ * Rechnung: Zustaende int64 in Q16, Koeffizienten im Q-Format MOTION_OBS_Q
+ * (24, optional 30 mit geteilter Multiplikation). Ueberlaufnachweis bei den
+ * Grenzen unten. Laufzeit ~30 int64-Multiplikationen (WCET per DWT im
+ * Task-Scheduler, Budget MOTION_WCET_BUDGET_US).
  */
 
-/* Begrenzung des Geschwindigkeitssollwerts (Positionsanteil + Rampe).
- * Vorher 15000 (PI_OUT_ABSMAX-Grenze): ein Fehler ueber 0.6 deg sah dann
- * keine hoehere Steifigkeit mehr. */
-#define SPEED_SETPOINT_LIMIT_MDPS        MOTION_SPEED_SETPOINT_LIMIT_MDPS
-#define CURRENT_SETPOINT_LIMIT_MA        MOTION_CURRENT_LIMIT_MA
-
 /* Haltestrom-Kennlinie ueber dem Winkel (controller_gains_config.h). Der
- * Haltestrom faellt zwischen 42 und 46 deg um ~45 mA (~12 mA/deg). Ein
- * konstanter Wert liess die Wippe nach dem Abheben nach oben weglaufen
- * (Telemetrie 06.12.). Den Rest gleicht d^ aus. */
-static const int32_t hold_table_angle_mdeg[] = HOLD_CURRENT_TABLE_ANGLES_MDEG;
+ * Haltestrom faellt zwischen 42 und 46 deg um ~45 mA (~12 mA/deg). Den Rest
+ * gleicht d^ aus. Ausgewertet an theta^ (kein IIR-Verzug im Regelpfad). */
+static const int32_t hold_table_angle_mdeg[] = HOLD_CURRENT_TABLE_ANGLES_REL_MDEG;
 static const int32_t hold_table_current_mA[] = HOLD_CURRENT_TABLE_MA;
 #define HOLD_TABLE_SIZE ((uint32_t)(sizeof(hold_table_angle_mdeg) / sizeof(hold_table_angle_mdeg[0])))
 
-/* Sollwert-Rampe wartet, wenn die Wippe weiter als dies zurueckliegt
+/* Sollwert-Rampe wartet, wenn theta^ weiter als dies zurueckliegt
  * (z. B. Haftreibung). */
 #define MOTION_RAMP_MAX_LEAD_MDEG        300
 
-/* Sollwert-Rampe: maximale Aenderung des Positionssollwerts.
- * 2000 mdps bei 10 ms Takt = 20 mdeg pro Schritt (z. B. 40.5 -> 46 Grad in ca. 2.8 s). */
+/* Sollwert-Rampe: maximale Aenderung des Positionssollwerts (z. B. 40.5 ->
+ * 46 Grad in ca. 2.8 s). Schritt je Takt in Q16 mdeg: 2000 mdps bei 1 kHz
+ * sind 2 mdeg; bei anderen Raten ist der Schritt kein ganzes mdeg. */
 #define MOTION_POSITION_RAMP_RATE_MDPS   2000
-#define MOTION_UPDATE_PERIOD_MS          10
-#define MOTION_POSITION_RAMP_STEP_MDEG   ((MOTION_POSITION_RAMP_RATE_MDPS * MOTION_UPDATE_PERIOD_MS) / 1000)
+#define MOTION_POSITION_RAMP_STEP_Q16    \
+    (((int64_t)MOTION_POSITION_RAMP_RATE_MDPS * Q16_ONE) / (int64_t)MOTION_FS_HZ)
 
-/* Wertebereiche der Beobachterzustaende: halten alle int64-Produkte mit den
- * Q24-Koeffizienten unter 2^63 (Koeffizienten < 2^32, Zustaende Q16 < 2^37). */
+/* Wertebereiche der Zustaende. Ueberlaufnachweis (|Produkt| < 2^63):
+ *   Beobachter Q24: Zustaende Q16 |v| < 2^36 (1e6 mdps), |d| < 2^28,
+ *     Innovation < 2^31, Koeffizienten < 2^31 (L2 = 1.07e9) -> < 2^62.
+ *   Beobachter Q30: geteilte Multiplikation (mul_q), Teilprodukte < 2^58.
+ *   Kp_i (Q16, < 2^31) * e (Q16, |e| < 2^31)         -> < 2^62.
+ *   Kd (Q16, < 2^31) * (ev >> 8) (|ev| < 2^36 -> 2^28) -> < 2^59.
+ * Die Gains sind zusaetzlich auf 5x Auslegung begrenzt (runtime_config). */
 #define OBS_VELOCITY_LIMIT_MDPS          1000000
 #define OBS_LOAD_LIMIT_MA                4000
 #define OBS_INNOVATION_LIMIT_MDEG        30000
+#define CTRL_ERROR_LIMIT_MDEG            30000
 
 #define Q16_ONE                          ((int64_t)1 << 16)
-#define Q24_ROUND                        ((int64_t)1 << 23)
 
 #if (MOTION_OBS_PREDICT_SAMPLES < 0) || (MOTION_OBS_PREDICT_SAMPLES > MOTION_OBS_DELAY_SAMPLES)
 #error "MOTION_OBS_PREDICT_SAMPLES must be 0..MOTION_OBS_DELAY_SAMPLES"
 #endif
 
-/* x * c / 2^24, gerundet; |x| < 2^37, |c| < 2^32 (siehe Grenzen oben).
- * Die Koeffizienten sind int64, weil A23/B2 (~112 mdps/mA in Q24) schon nahe
- * an INT32_MAX liegen. */
-static int64_t mul_q24(int64_t x, int64_t c)
+/* x * c / 2^MOTION_OBS_Q, gerundet. Die Koeffizienten sind int64, weil
+ * A23/B2/L2 (Q24 ~2^28..2^30) nahe an bzw. (Q30) ueber INT32_MAX liegen. */
+static int64_t mul_q(int64_t x, int64_t c)
 {
+#if MOTION_OBS_Q <= 24
+    const int64_t round = (int64_t)1 << (MOTION_OBS_Q - 1);
     const int64_t p = x * c;
 
-    return (p >= 0) ? ((p + Q24_ROUND) >> 24) : -((-p + Q24_ROUND) >> 24);
+    return (p >= 0) ? ((p + round) >> MOTION_OBS_Q) : -((-p + round) >> MOTION_OBS_Q);
+#else
+    /* Q30: x = xh * 2^16 + xl (0 <= xl < 2^16), damit kein Teilprodukt 2^63
+     * erreicht: |xh| < 2^21, |c| < 2^37 -> 2^58; xl * c < 2^53. */
+    const int64_t xh = x / Q16_ONE;
+    const int64_t xl = x - (xh * Q16_ONE);
+    const int64_t hi = xh * c;
+    const int64_t lo = xl * c;
+    const int64_t hi_int = hi / ((int64_t)1 << (MOTION_OBS_Q - 16));
+    const int64_t hi_rem = hi - (hi_int * ((int64_t)1 << (MOTION_OBS_Q - 16)));
+    const int64_t rest = (hi_rem * Q16_ONE) + lo;
+
+    return hi_int + (rest / ((int64_t)1 << MOTION_OBS_Q));
+#endif
 }
 
 static int64_t clamp_i64(int64_t v, int64_t limit)
@@ -107,6 +120,19 @@ static int32_t clamp_i32(int32_t v, int32_t limit)
     return v;
 }
 
+static int32_t clamp_range_i32(int32_t v, int32_t lo, int32_t hi)
+{
+    if (v > hi)
+    {
+        return hi;
+    }
+    if (v < lo)
+    {
+        return lo;
+    }
+    return v;
+}
+
 static int32_t q16_to_i32(int64_t v)
 {
     return (int32_t)((v >= 0) ? ((v + (Q16_ONE / 2)) >> 16) : -((-v + (Q16_ONE / 2)) >> 16));
@@ -116,21 +142,23 @@ static int32_t q16_to_i32(int64_t v)
 static void observer_propagate(int64_t *angle, int64_t *velocity, int64_t load, int32_t u_mA)
 {
     const int64_t u_q16 = (int64_t)u_mA * Q16_ONE;
-    const int64_t a = *angle + mul_q24(*velocity, MOTION_OBS_A12_Q24) +
-                      mul_q24(load, MOTION_OBS_A13_Q24) + mul_q24(u_q16, MOTION_OBS_B1_Q24);
-    const int64_t v = mul_q24(*velocity, MOTION_OBS_A22_Q24) +
-                      mul_q24(load, MOTION_OBS_A23_Q24) + mul_q24(u_q16, MOTION_OBS_B2_Q24);
+    const int64_t a = *angle + mul_q(*velocity, MOTION_OBS_A12) +
+                      mul_q(load, MOTION_OBS_A13) + mul_q(u_q16, MOTION_OBS_B1);
+    const int64_t v = mul_q(*velocity, MOTION_OBS_A22) +
+                      mul_q(load, MOTION_OBS_A23) + mul_q(u_q16, MOTION_OBS_B2);
 
     *angle = a;
     *velocity = clamp_i64(v, (int64_t)OBS_VELOCITY_LIMIT_MDPS * Q16_ONE);
 }
 
-/* Beobachter in Ruhe am Winkel angle_mdeg, mit Laststrom so, dass der
- * Regler gerade input_mA (ohne Haltestrom) ausgibt. */
-static void observer_reset(motion_controller_t *inst, int32_t angle_mdeg, int32_t input_mA)
+void MOTION_CONTROLLER_OBSERVER_RESET(motion_controller_t *inst, int32_t angle_mdeg, int32_t input_mA)
 {
     uint32_t i;
 
+    if (inst == NULL)
+    {
+        return;
+    }
     input_mA = clamp_i32(input_mA, OBS_LOAD_LIMIT_MA);
     inst->obs_angle_q16 = (int64_t)angle_mdeg * Q16_ONE;
     inst->obs_velocity_q16 = 0;
@@ -144,8 +172,11 @@ static void observer_reset(motion_controller_t *inst, int32_t angle_mdeg, int32_
     inst->obs_initialized = true;
 }
 
-int32_t MOTION_CONTROLLER_HOLD_CURRENT_MA(int32_t angle_mdeg)
+int32_t MOTION_CONTROLLER_HOLD_CURRENT_MA(const motion_controller_t *inst, int32_t abs_angle_mdeg)
 {
+    /* Tabelle relativ zum Nullpunkt. |Winkel|, |Nullpunkt| <= 360 deg: kein Ueberlauf. */
+    const int32_t angle_mdeg =
+        abs_angle_mdeg - ((inst != NULL) ? inst->zero_angle_mdeg : CAL_ZERO_ANGLE_MDEG);
     uint32_t i;
 
     if (angle_mdeg <= hold_table_angle_mdeg[0])
@@ -165,7 +196,7 @@ int32_t MOTION_CONTROLLER_HOLD_CURRENT_MA(int32_t angle_mdeg)
     return hold_table_current_mA[HOLD_TABLE_SIZE - 1U];
 }
 
-static int32_t ramp_towards(int32_t value, int32_t target, int32_t step)
+static int64_t ramp_towards_q16(int64_t value, int64_t target, int64_t step)
 {
     if (target > value)
     {
@@ -181,27 +212,36 @@ bool MOTION_CONTROLLER_INIT(motion_controller_t *inst)
         return false;
     }
 
-    inst->position_setpoint_mdeg = 0;
+    inst->position_setpoint_q16 = 0;
     inst->position_target_mdeg = 0;
     inst->position_ramp_initialized = false;
-    inst->speed_setpoint_mdps = 0;
+    inst->velocity_feedforward_mdps = 0;
     inst->current_setpoint_mA = 0;
     inst->position_error_mdeg = 0;
-    inst->position_output_mdps = 0;
-    inst->speed_error_mdps = 0;
-    inst->speed_output_mA = 0;
+    inst->u_p_mA = 0;
+    inst->u_d_mA = 0;
     inst->hold_feedforward_mA = 0;
+    inst->obs_angle_q16 = 0;
+    inst->obs_velocity_q16 = 0;
+    inst->obs_load_q16 = 0;
     inst->obs_initialized = false;
     inst->obs_velocity_mdps = 0;
     inst->obs_load_mA = 0;
     inst->position_setpoint_configured = false;
+    inst->zero_angle_mdeg = CAL_ZERO_ANGLE_MDEG;
+    inst->diag_seq = 0U;
+    inst->update_count = 0U;
+    {
+        static const motion_diag_t zero = { 0 };
+        inst->diag = zero;
+    }
 
-    /* Die PI-Strukturen tragen nur noch Kp und Kv (EEPROM/CAN-Tuning ueber
-     * config_manager); die Grenzen entsprechen den Stellbereichen. */
-    return (pi_init(&inst->position_pi, POSITION_PI_KP_Q16, POSITION_PI_KI_Q16,
+    /* Die pi_ctrl_t-Strukturen tragen nur Kp_i und Kd (EEPROM/CAN-Tuning ueber
+     * config_manager); Ausgangsgrenzen nur fuer pi_init. */
+    return (pi_init(&inst->stiffness_gain, MOTION_KP_I_Q16, MOTION_KI_UNUSED_Q16,
                     -PI_OUT_ABSMAX, PI_OUT_ABSMAX) == PI_OK) &&
-           (pi_init(&inst->speed_pi, SPEED_PI_KP_Q16, SPEED_PI_KI_Q16,
-                    -CURRENT_SETPOINT_LIMIT_MA, CURRENT_SETPOINT_LIMIT_MA) == PI_OK);
+           (pi_init(&inst->damping_gain, MOTION_KD_Q16, MOTION_KI_UNUSED_Q16,
+                    -PI_OUT_ABSMAX, PI_OUT_ABSMAX) == PI_OK);
 }
 
 void MOTION_CONTROLLER_START_FROM_CURRENT(motion_controller_t *inst,
@@ -212,10 +252,19 @@ void MOTION_CONTROLLER_START_FROM_CURRENT(motion_controller_t *inst,
     {
         return;
     }
-    /* Rampe am Istwinkel neu starten, Beobachter in Ruhe; d^ uebernimmt den
+    /* Rampe an theta^ neu starten, Beobachter in Ruhe; d^ uebernimmt den
      * Strom des Startmodus, der Sollwert laeuft stetig weiter. */
     inst->position_ramp_initialized = false;
-    observer_reset(inst, angle_mdeg, current_mA - MOTION_CONTROLLER_HOLD_CURRENT_MA(angle_mdeg));
+    MOTION_CONTROLLER_OBSERVER_RESET(inst, angle_mdeg,
+                                     current_mA - MOTION_CONTROLLER_HOLD_CURRENT_MA(inst, angle_mdeg));
+}
+
+void MOTION_CONTROLLER_SET_ZERO_ANGLE(motion_controller_t *inst, int32_t zero_angle_mdeg)
+{
+    if (inst != NULL)
+    {
+        inst->zero_angle_mdeg = zero_angle_mdeg;
+    }
 }
 
 void MOTION_CONTROLLER_SET_POSITION_SETPOINT(motion_controller_t *inst,
@@ -225,33 +274,36 @@ void MOTION_CONTROLLER_SET_POSITION_SETPOINT(motion_controller_t *inst,
     {
         inst->position_target_mdeg = position_mdeg;
         inst->position_setpoint_configured = true;
-        /* Rampe beim naechsten UPDATE am Istwinkel neu starten. */
+        /* Rampe beim naechsten UPDATE an theta^ neu starten. */
         inst->position_ramp_initialized = false;
     }
 }
 
-bool MOTION_CONTROLLER_UPDATE(motion_controller_t *inst, const sensor_data_t *sensors)
+void MOTION_CONTROLLER_OBSERVER_INPUT(motion_controller_t *inst, int32_t u_mA)
+{
+    int32_t i;
+
+    if (inst == NULL)
+    {
+        return;
+    }
+    for (i = MOTION_OBS_DELAY_SAMPLES; i > 0; i--)
+    {
+        inst->obs_input_mA[i] = inst->obs_input_mA[i - 1];
+    }
+    inst->obs_input_mA[0] = u_mA;
+}
+
+int32_t MOTION_CONTROLLER_LAW_STEP(motion_controller_t *inst, int32_t y_mdeg,
+                                   int64_t r_q16, int32_t v_ff_mdps)
 {
     int64_t angle_p;
     int64_t velocity_p;
     int32_t i;
 
-    if ((inst == NULL) || (sensors == NULL) || !sensors->encoder1_valid)
+    if (inst == NULL)
     {
-        return false;
-    }
-
-    if (!inst->position_setpoint_configured)
-    {
-        /* Hold the position at startup unless the application sets a target. */
-        inst->position_target_mdeg = sensors->angle_mdeg;
-        inst->position_setpoint_configured = true;
-        inst->position_ramp_initialized = false;
-    }
-    if (!inst->obs_initialized)
-    {
-        /* Ohne Uebergabe aus dem Startmodus: in Ruhe, Last 0 (nur Kennlinie). */
-        observer_reset(inst, sensors->angle_raw_mdeg, 0);
+        return 0;
     }
 
     /* ---- 1. Beobachter ---------------------------------------------------- */
@@ -260,12 +312,12 @@ bool MOTION_CONTROLLER_UPDATE(motion_controller_t *inst, const sensor_data_t *se
 
         observer_propagate(&inst->obs_angle_q16, &inst->obs_velocity_q16, inst->obs_load_q16,
                            inst->obs_input_mA[MOTION_OBS_DELAY_SAMPLES]);
-        innovation = clamp_i64((int64_t)sensors->angle_raw_mdeg * Q16_ONE - inst->obs_angle_q16,
+        innovation = clamp_i64((int64_t)y_mdeg * Q16_ONE - inst->obs_angle_q16,
                                (int64_t)OBS_INNOVATION_LIMIT_MDEG * Q16_ONE);
-        inst->obs_angle_q16 += mul_q24(innovation, MOTION_OBS_L1_Q24);
-        inst->obs_velocity_q16 = clamp_i64(inst->obs_velocity_q16 + mul_q24(innovation, MOTION_OBS_L2_Q24),
+        inst->obs_angle_q16 += mul_q(innovation, MOTION_OBS_L1);
+        inst->obs_velocity_q16 = clamp_i64(inst->obs_velocity_q16 + mul_q(innovation, MOTION_OBS_L2),
                                            (int64_t)OBS_VELOCITY_LIMIT_MDPS * Q16_ONE);
-        inst->obs_load_q16 = clamp_i64(inst->obs_load_q16 + mul_q24(innovation, MOTION_OBS_L3_Q24),
+        inst->obs_load_q16 = clamp_i64(inst->obs_load_q16 + mul_q(innovation, MOTION_OBS_L3),
                                        (int64_t)OBS_LOAD_LIMIT_MA * Q16_ONE);
     }
 
@@ -280,85 +332,144 @@ bool MOTION_CONTROLLER_UPDATE(motion_controller_t *inst, const sensor_data_t *se
     inst->obs_velocity_mdps = q16_to_i32(inst->obs_velocity_q16);
     inst->obs_load_mA = -q16_to_i32(inst->obs_load_q16);
 
-    /* ---- Sollwert-Rampe ---------------------------------------------------- */
-    if (!inst->position_ramp_initialized)
+    /* ---- 3. Regelgesetz (ohne Haltestrom) --------------------------------- */
     {
-        /* Rampe startet am aktuellen Istwinkel: kein Sollwertsprung. */
-        inst->position_setpoint_mdeg = sensors->angle_mdeg;
-        inst->position_ramp_initialized = true;
-    }
-    const int32_t previous_setpoint_mdeg = inst->position_setpoint_mdeg;
-    {
-        int32_t next = ramp_towards(inst->position_setpoint_mdeg, inst->position_target_mdeg,
-                                    MOTION_POSITION_RAMP_STEP_MDEG);
-        /* Rampe nicht weiter als MOTION_RAMP_MAX_LEAD_MDEG vor der Wippe. */
-        if ((next > previous_setpoint_mdeg) && (next > (sensors->angle_mdeg + MOTION_RAMP_MAX_LEAD_MDEG)))
-        {
-            next = sensors->angle_mdeg + MOTION_RAMP_MAX_LEAD_MDEG;
-            if (next < previous_setpoint_mdeg)
-            {
-                next = previous_setpoint_mdeg;
-            }
-        }
-        else if ((next < previous_setpoint_mdeg) &&
-                 (next < (sensors->angle_mdeg - MOTION_RAMP_MAX_LEAD_MDEG)))
-        {
-            next = sensors->angle_mdeg - MOTION_RAMP_MAX_LEAD_MDEG;
-            if (next > previous_setpoint_mdeg)
-            {
-                next = previous_setpoint_mdeg;
-            }
-        }
-        inst->position_setpoint_mdeg = next;
-    }
-    /* Geschwindigkeitsvorsteuerung der Sollwert-Rampe. */
-    const int32_t ramp_velocity_mdps =
-        ((inst->position_setpoint_mdeg - previous_setpoint_mdeg) * 1000) / MOTION_UPDATE_PERIOD_MS;
-
-    /* ---- 3. Regelgesetz ---------------------------------------------------- */
-    {
-        /* Fehler in Q16 begrenzt: Kp (Q16, < 2^31) * e (< 2^37) bleibt < 2^63. */
-        const int64_t e_q16 = clamp_i64((int64_t)inst->position_setpoint_mdeg * Q16_ONE - angle_p,
-                                        (int64_t)OBS_INNOVATION_LIMIT_MDEG * Q16_ONE);
-        int64_t v_sp_q16;
-        int64_t ev_q16;
-        int32_t u_fb;
-        int32_t u_obs;
-        int32_t total;
+        const int64_t e_q16 = clamp_i64(r_q16 - angle_p, (int64_t)CTRL_ERROR_LIMIT_MDEG * Q16_ONE);
+        const int64_t ev_q16 = clamp_i64(velocity_p - ((int64_t)v_ff_mdps * Q16_ONE),
+                                         (int64_t)OBS_VELOCITY_LIMIT_MDPS * Q16_ONE);
+        /* Kp_i (Q16) * e (Q16) -> mA in Q32. */
+        const int64_t u_p_q16 = (e_q16 * (int64_t)inst->stiffness_gain.kp) / Q16_ONE;
+        /* Kd (Q16) * ev (Q16) -> mA in Q32, ev vorher um 8 Bit geschoben. */
+        const int64_t u_d_q16 = -(((ev_q16 / 256) * (int64_t)inst->damping_gain.kp) / 256);
+        /* Stromvorsteuerung der Rampengeschwindigkeit (Daempfung d/Kt). */
+        const int32_t u_ff_mA = (int32_t)mul_q((int64_t)v_ff_mdps, MOTION_SPEED_FF_Q);
+        const int32_t range = 2 * (MOTION_CURRENT_MAX_MA - MOTION_CURRENT_MIN_MA);
 
         inst->position_error_mdeg = q16_to_i32(e_q16);
-        v_sp_q16 = ((e_q16 * (int64_t)inst->position_pi.kp) >> 16) + (int64_t)ramp_velocity_mdps * Q16_ONE;
-        v_sp_q16 = clamp_i64(v_sp_q16, (int64_t)SPEED_SETPOINT_LIMIT_MDPS * Q16_ONE);
-        inst->speed_setpoint_mdps = q16_to_i32(v_sp_q16);
-        inst->position_output_mdps = inst->speed_setpoint_mdps;
+        inst->u_p_mA = clamp_i32(q16_to_i32(u_p_q16), range);
+        inst->u_d_mA = clamp_i32(q16_to_i32(u_d_q16), range);
 
-        ev_q16 = clamp_i64(v_sp_q16 - velocity_p, (int64_t)OBS_VELOCITY_LIMIT_MDPS * Q16_ONE);
-        inst->speed_error_mdps = q16_to_i32(ev_q16);
-        /* Kv (Q16) * ev (Q16) -> mA in Q32: ev < 2^36, Kv < 2^31 -> < 2^63 erst nach >> 16 */
-        u_fb = q16_to_i32((ev_q16 >> 8) * (int64_t)inst->speed_pi.kp >> 8);
-        u_fb = clamp_i32(u_fb, 2 * CURRENT_SETPOINT_LIMIT_MA);
-        inst->speed_output_mA = u_fb;
+        return inst->obs_load_mA + inst->u_p_mA + inst->u_d_mA + u_ff_mA;
+    }
+}
 
-        /* Stromvorsteuerung der Rampengeschwindigkeit (Daempfung d/Kt). */
-        const int32_t ramp_current_mA =
-            (int32_t)mul_q24((int64_t)ramp_velocity_mdps, MOTION_SPEED_FF_Q24);
+bool MOTION_CONTROLLER_UPDATE(motion_controller_t *inst, const sensor_data_t *sensors)
+{
+    int32_t y_mdeg;
+    int32_t theta_mdeg;
+    int32_t hold_ff_mA;
+    int32_t total;
 
-        const int32_t hold_ff_mA = MOTION_CONTROLLER_HOLD_CURRENT_MA(sensors->angle_mdeg);
-        inst->hold_feedforward_mA = hold_ff_mA;
+    if ((inst == NULL) || (sensors == NULL) || !sensors->angle_raw_valid)
+    {
+        return false;
+    }
+    y_mdeg = sensors->angle_raw_mdeg;
 
-        total = clamp_i32(hold_ff_mA + inst->obs_load_mA + u_fb + ramp_current_mA,
-                          CURRENT_SETPOINT_LIMIT_MA);
-        inst->current_setpoint_mA = total;
-
-        /* Beobachtereingang: tatsaechlich ausgegebener (begrenzter) Strom
-         * ohne Haltestrom. Bei Strombegrenzung bleibt d^ dadurch richtig. */
-        u_obs = total - hold_ff_mA;
-        for (i = MOTION_OBS_DELAY_SAMPLES; i > 0; i--)
-        {
-            inst->obs_input_mA[i] = inst->obs_input_mA[i - 1];
-        }
-        inst->obs_input_mA[0] = u_obs;
+    if (!inst->obs_initialized)
+    {
+        /* Ohne Uebergabe aus dem Startmodus: in Ruhe, Last 0 (nur Kennlinie). */
+        MOTION_CONTROLLER_OBSERVER_RESET(inst, y_mdeg, 0);
+    }
+    if (!inst->position_setpoint_configured)
+    {
+        /* Hold the position at startup unless the application sets a target. */
+        inst->position_target_mdeg = y_mdeg;
+        inst->position_setpoint_configured = true;
+        inst->position_ramp_initialized = false;
     }
 
+    /* ---- Sollwert-Rampe (Q16), Vorsprung gegen theta^ begrenzt ----------- */
+    {
+        const int64_t previous = inst->position_setpoint_q16;
+        const int64_t lead = (int64_t)MOTION_RAMP_MAX_LEAD_MDEG * Q16_ONE;
+        int64_t next;
+
+        if (!inst->position_ramp_initialized)
+        {
+            /* Rampe startet an theta^: kein Sollwertsprung. */
+            inst->position_setpoint_q16 = inst->obs_angle_q16;
+            inst->position_ramp_initialized = true;
+            inst->velocity_feedforward_mdps = 0;
+            next = inst->position_setpoint_q16;
+        }
+        else
+        {
+            next = ramp_towards_q16(previous, (int64_t)inst->position_target_mdeg * Q16_ONE,
+                                    MOTION_POSITION_RAMP_STEP_Q16);
+            if ((next > previous) && (next > (inst->obs_angle_q16 + lead)))
+            {
+                next = inst->obs_angle_q16 + lead;
+                if (next < previous)
+                {
+                    next = previous;
+                }
+            }
+            else if ((next < previous) && (next < (inst->obs_angle_q16 - lead)))
+            {
+                next = inst->obs_angle_q16 - lead;
+                if (next > previous)
+                {
+                    next = previous;
+                }
+            }
+            /* Geschwindigkeitsvorsteuerung = tatsaechlicher Rampenschritt * FS
+             * (gleich der Rate, solange die Rampe laeuft). */
+            inst->velocity_feedforward_mdps = q16_to_i32((next - previous) * (int64_t)MOTION_FS_HZ);
+        }
+        inst->position_setpoint_q16 = next;
+    }
+
+    /* ---- Beobachter + Regelgesetz, Haltestrom, Begrenzung ----------------- */
+    total = MOTION_CONTROLLER_LAW_STEP(inst, y_mdeg, inst->position_setpoint_q16,
+                                       inst->velocity_feedforward_mdps);
+    theta_mdeg = q16_to_i32(inst->obs_angle_q16);
+    hold_ff_mA = MOTION_CONTROLLER_HOLD_CURRENT_MA(inst, theta_mdeg);
+    inst->hold_feedforward_mA = hold_ff_mA;
+    total = clamp_range_i32(hold_ff_mA + total, MOTION_CURRENT_MIN_MA, MOTION_CURRENT_MAX_MA);
+    inst->current_setpoint_mA = total;
+
+    /* Beobachtereingang: tatsaechlich ausgegebener (begrenzter) Strom ohne
+     * Haltestrom. Bei Strombegrenzung bleibt d^ dadurch richtig. */
+    MOTION_CONTROLLER_OBSERVER_INPUT(inst, total - hold_ff_mA);
+
+    /* ---- Diagnose fuer den Vordergrund (Seqlock) -------------------------- */
+    inst->update_count++;
+    inst->diag_seq++;
+    __asm__ volatile ("" ::: "memory");
+    inst->diag.position_setpoint_mdeg = q16_to_i32(inst->position_setpoint_q16);
+    inst->diag.position_target_mdeg = inst->position_target_mdeg;
+    inst->diag.velocity_feedforward_mdps = inst->velocity_feedforward_mdps;
+    inst->diag.current_setpoint_mA = total;
+    inst->diag.position_error_mdeg = inst->position_error_mdeg;
+    inst->diag.u_p_mA = inst->u_p_mA;
+    inst->diag.u_d_mA = inst->u_d_mA;
+    inst->diag.hold_feedforward_mA = hold_ff_mA;
+    inst->diag.obs_angle_mdeg = theta_mdeg;
+    inst->diag.obs_velocity_mdps = inst->obs_velocity_mdps;
+    inst->diag.obs_load_mA = inst->obs_load_mA;
+    inst->diag.update_count = inst->update_count;
+    __asm__ volatile ("" ::: "memory");
+    inst->diag_seq++;
+
     return true;
+}
+
+void MOTION_CONTROLLER_GET_DIAG(const motion_controller_t *inst, motion_diag_t *out)
+{
+    uint32_t seq;
+
+    if ((inst == NULL) || (out == NULL))
+    {
+        return;
+    }
+    /* Der Motion-Interrupt unterbricht den Leser, nie umgekehrt: bei
+     * ungeradem oder geaendertem Zaehler erneut lesen. */
+    do
+    {
+        seq = inst->diag_seq;
+        __asm__ volatile ("" ::: "memory");
+        *out = *(const motion_diag_t *)&inst->diag;
+        __asm__ volatile ("" ::: "memory");
+    } while (((seq & 1U) != 0U) || (seq != inst->diag_seq));
 }

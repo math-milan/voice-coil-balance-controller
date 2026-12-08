@@ -17,6 +17,7 @@
 
 #include "stm32f1xx_hal.h"
 #include "hardware/gpio_pins.h"
+#include "controllers/motion_timing_config.h"
 
 /**
  * @brief  Globale MSP-Initialisierung: Takte fuer AFIO/PWR und Debug-Pins.
@@ -165,9 +166,10 @@ void HAL_I2C_MspInit(I2C_HandleTypeDef *hi2c)
 
         __HAL_RCC_I2C1_CLK_ENABLE();
 
-        HAL_NVIC_SetPriority(I2C1_EV_IRQn, 3U, 0U);
+        /* Unter dem Motion-Interrupt (MOTION_IRQ_PRIORITY = 3). */
+        HAL_NVIC_SetPriority(I2C1_EV_IRQn, PERIPHERAL_IRQ_PRIORITY, 0U);
         HAL_NVIC_EnableIRQ(I2C1_EV_IRQn);
-        HAL_NVIC_SetPriority(I2C1_ER_IRQn, 3U, 0U);
+        HAL_NVIC_SetPriority(I2C1_ER_IRQn, PERIPHERAL_IRQ_PRIORITY, 0U);
         HAL_NVIC_EnableIRQ(I2C1_ER_IRQn);
     }
 }

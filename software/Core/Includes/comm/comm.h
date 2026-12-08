@@ -72,11 +72,15 @@ bool COMM_SEND(comm_msg_type_t type, const uint8_t *payload, uint16_t length);
 
 /* Zyklische Telemetrie; sendet hoechstens alle COMM_TELEMETRY_INTERVAL_MS
  * eine CSV-Zeile, sofern Streaming aktiv ist. motion darf NULL sein
- * (Applikationen ohne Positions-/Drehzahlkaskade), die Spalten sind dann 0. */
+ * (Applikationen ohne Motion-Controller), die Spalten sind dann 0. Die
+ * Motion-Werte kommen aus MOTION_CONTROLLER_GET_DIAG (Seqlock).
+ * motion_wcet_ticks: max. Laufzeit des Motion-Tasks (DWT-Takte, Scheduler
+ * max_execution_ticks), ausgegeben in us. */
 void COMM_TELEMETRY_UPDATE(const sensor_data_t *sensors,
                            const motion_controller_t *motion,
                            const current_controller_t *current,
-                           const supervisor_controller_t *supervisor);
+                           const supervisor_controller_t *supervisor,
+                           uint32_t motion_wcet_ticks);
 
 /* RUNTIME-CONFIGURATION: Zyklische Telemetrie ein-/ausschalten. */
 void COMM_SET_STREAMING(bool enable);

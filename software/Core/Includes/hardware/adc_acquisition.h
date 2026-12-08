@@ -11,6 +11,7 @@
 #include "stm32f1xx_hal.h"
 #include <stdint.h>
 #include "common/adc_accumulator.h"
+#include "controllers/motion_timing_config.h"
 
 /* ------------------------------------------------------------------ */
 /* Indices into adc_regular[]                                          */
@@ -54,7 +55,7 @@ extern volatile uint32_t adc_regular_timestamp;
 extern adc_accumulator_t adc_regular_acc;
 
 /* ADC regular trigger period in DWT cycles (72 MHz / 10 kHz). */
-#define ADC_REGULAR_CYCLES_PER_SAMPLE  7200U
+#define ADC_REGULAR_CYCLES_PER_SAMPLE  (MOTION_CPU_CLOCK_HZ / ADC_REGULAR_FS_HZ)
 
 /* Set to 1 by the ISR callbacks; clear them in the consumer. */
 extern volatile uint8_t adc_regular_ready;

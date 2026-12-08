@@ -53,10 +53,10 @@ static uint8_t set_gains(config_manager_t *manager, const uint8_t *args)
     {
     case COMM_CONFIG_LOOP_CURRENT:
         return (uint8_t)CONFIG_SET_CURRENT_GAINS(manager, kp, ki);
-    case COMM_CONFIG_LOOP_POSITION:
-        return (uint8_t)CONFIG_SET_POSITION_GAINS(manager, kp, ki);
-    case COMM_CONFIG_LOOP_SPEED:
-        return (uint8_t)CONFIG_SET_SPEED_GAINS(manager, kp, ki);
+    case COMM_CONFIG_LOOP_STIFFNESS:
+        return (uint8_t)CONFIG_SET_STIFFNESS_GAINS(manager, kp, ki);
+    case COMM_CONFIG_LOOP_DAMPING:
+        return (uint8_t)CONFIG_SET_DAMPING_GAINS(manager, kp, ki);
     default:
         return (uint8_t)CONFIG_ERR_PARAM;
     }
@@ -149,6 +149,8 @@ static int32_t expected_args(uint8_t op)
         return 5;
     case COMM_CONFIG_OP_SET_STREAMING:
         return 1;
+    case COMM_CONFIG_OP_SET_ZERO_ANGLE:
+        return 4;
     default:
         return -1;
     }
@@ -197,6 +199,9 @@ static void handle_request(config_manager_t *manager, const comm_config_request_
         break;
     case COMM_CONFIG_OP_SET_LIMIT:
         status = set_limit(manager, args[0], get_i32(&args[1]));
+        break;
+    case COMM_CONFIG_OP_SET_ZERO_ANGLE:
+        status = (uint8_t)CONFIG_SET_ZERO_ANGLE(manager, get_i32(&args[0]));
         break;
     case COMM_CONFIG_OP_SAVE:
         /* Blockierender EEPROM-Zugriff: nie bei laufendem Antrieb. */

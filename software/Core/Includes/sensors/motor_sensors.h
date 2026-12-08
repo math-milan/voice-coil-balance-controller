@@ -15,7 +15,9 @@
  *   - Motor-Encoder (inkremental, Quadratur x4)
  *     -> liefert Position und Drehzahl (RPM).
  * Beide arbeiten auf den Rohwerten der Hardware-Ebene; das Zusammenfuehren
- * mit der Zeitbasis (dt_ms) passiert hier.
+ * mit der Zeitbasis (dt_us bzw. dt_ms) passiert hier.
+ * Winkel-IIR und Geschwindigkeit laufen im Monitorpfad (MONITOR_FS_HZ); der
+ * Regelpfad nutzt nur MOTOR_SENSORS_RAW_ANGLE_X8 (ohne Filter).
  */
 
 /// @brief Winkelgeber-Typ.
@@ -45,7 +47,7 @@ typedef struct
     /* Geschwindigkeit: Verlauf des nur blockgemittelten Winkels (ohne
      * Nullpunkt, damit ein Nullsetzen keinen Sprung erzeugt) und PT1. */
     int32_t  vel_hist_mdeg[SENSOR_FILTER_VEL_SPAN_MAX + 1U];
-    uint32_t vel_hist_dt_ms[SENSOR_FILTER_VEL_SPAN_MAX + 1U];
+    uint32_t vel_hist_dt_us[SENSOR_FILTER_VEL_SPAN_MAX + 1U];
     uint8_t  vel_hist_idx;      /* Index des neuesten Eintrags */
     uint8_t  vel_hist_fill;     /* Anzahl gueltiger Differenzen (0..SPAN) */
 
@@ -93,18 +95,24 @@ void MOTOR_SENSORS_INIT(motor_sensors_t *inst,
 /// @param inst
 /// @param adc_a  ADC-Rohwert Kanal A (bzw. analog)
 /// @param adc_b  ADC-Rohwert Kanal B (nur bei SINCOS genutzt)
-/// @param dt_ms  Zeit seit dem letzten Update in Millisekunden (0 -> keine Geschwindigkeit)
+/// @param dt_us  Zeit seit dem letzten Update in Mikrosekunden (0 -> keine Geschwindigkeit)
 void MOTOR_SENSORS_UPDATE_ANGLE(motor_sensors_t *inst,
                                 uint16_t adc_a,
                                 uint16_t adc_b,
-                                uint32_t dt_ms);
+                                uint32_t dt_us);
 
 /// @brief  Wie MOTOR_SENSORS_UPDATE_ANGLE, aber mit Blockmitteln in 1/8 LSB
 ///         (ADC_ACC_MEAN_FRAC = 3 Nachkommabits aus der Dezimierung).
 void MOTOR_SENSORS_UPDATE_ANGLE_X8(motor_sensors_t *inst,
                                    int32_t adc_a_x8,
                                    int32_t adc_b_x8,
-                                   uint32_t dt_ms);
+                                   uint32_t dt_us);
+
+/// @brief  Regelpfad: Winkel aus Blockmitteln (x8) ohne Filter, Nullpunkt
+///         abgezogen [mdeg]. Aendert keinen Zustand (ISR-tauglich).
+int32_t MOTOR_SENSORS_RAW_ANGLE_X8(const motor_sensors_t *inst,
+                                   int32_t adc_a_x8,
+                                   int32_t adc_b_x8);
 
 /// @brief  Aktualisiert den Motor-Encoder aus dem Rohzaehlerstand.
 /// @param inst

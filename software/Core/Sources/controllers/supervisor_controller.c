@@ -2,13 +2,31 @@
 
 #include <stddef.h>
 
+#include "common/calibration_config.h"
+
+/*
+ * Alle Winkelvergleiche laufen relativ zum Nullpunkt (zero_angle_mdeg):
+ * rel = absoluter Winkel - Nullpunkt, Band = [min_angle_mdeg, max_angle_mdeg].
+ * Verschiebt sich das Winkelsignal, wandert das Band mit dem neu
+ * eingestellten Nullpunkt mit.
+ */
+static int32_t to_rel(int32_t zero_angle_mdeg, int32_t angle_mdeg)
+{
+    return angle_mdeg - zero_angle_mdeg;
+}
+
+static bool rel_inside_band(const safety_limits_t *l, int32_t rel_mdeg)
+{
+    return (rel_mdeg >= l->min_angle_mdeg) && (rel_mdeg <= l->max_angle_mdeg);
+}
+
 /* Geschwindigkeit in Richtung der naechstgelegenen Grenze (>0 = nach aussen). */
 static int32_t outward_velocity_mdps(const safety_limits_t *l,
-                                     int32_t angle_mdeg, int32_t velocity_mdps)
+                                     int32_t rel_mdeg, int32_t velocity_mdps)
 {
     const int32_t center = l->min_angle_mdeg + ((l->max_angle_mdeg - l->min_angle_mdeg) / 2);
 
-    return (angle_mdeg < center) ? -velocity_mdps : velocity_mdps;
+    return (rel_mdeg < center) ? -velocity_mdps : velocity_mdps;
 }
 
 static bool requires(const safety_limits_t *l, uint8_t flag)
@@ -17,12 +35,12 @@ static bool requires(const safety_limits_t *l, uint8_t flag)
 }
 
 static void limit_stall_restart(supervisor_controller_t *inst,
-                                int32_t angle_mdeg,
+                                int32_t rel_mdeg,
                                 uint32_t now)
 {
     inst->limit_stall_active = true;
     inst->limit_stall_start_tick = now;
-    inst->limit_stall_start_angle_mdeg = angle_mdeg;
+    inst->limit_stall_start_angle_mdeg = rel_mdeg;
     inst->limit_stall_current_sum_mA = 0U;
     inst->limit_stall_samples = 0U;
 }
@@ -36,6 +54,7 @@ static bool limit_stall_update(supervisor_controller_t *inst,
                                const sensor_data_t *data)
 {
     const safety_limits_t *l = &inst->limits;
+    const int32_t zero = inst->zero_angle_mdeg;
     const uint32_t now = HAL_GetTick();
     int32_t angle;
     int32_t current;
@@ -44,11 +63,9 @@ static bool limit_stall_update(supervisor_controller_t *inst,
 
     if ((data == NULL) || !inst->drive_active ||
         !data->angle_valid || !data->current_valid ||
-        ((data->angle_mdeg >= l->min_angle_mdeg) &&
-         (data->angle_mdeg <= l->max_angle_mdeg)) ||
+        rel_inside_band(l, to_rel(zero, data->angle_mdeg)) ||
         (inst->position_setpoint_known &&
-         ((inst->position_setpoint_mdeg < l->min_angle_mdeg) ||
-          (inst->position_setpoint_mdeg > l->max_angle_mdeg))))
+         !rel_inside_band(l, to_rel(zero, inst->position_setpoint_mdeg))))
     {
         /* Sollwert noch ausserhalb [MIN, MAX]: gewollter Anlauf vom
          * Anschlag, kein Haengen. Fenster startet erst danach. */
@@ -56,7 +73,7 @@ static bool limit_stall_update(supervisor_controller_t *inst,
         return false;
     }
 
-    angle = data->angle_mdeg;
+    angle = to_rel(zero, data->angle_mdeg);
     if (!inst->limit_stall_active)
     {
         limit_stall_restart(inst, angle, now);
@@ -96,6 +113,7 @@ static bool limit_stall_update(supervisor_controller_t *inst,
 }
 
 static uint32_t evaluate_regular_events(const safety_limits_t *l,
+                                        int32_t zero_angle_mdeg,
                                         const sensor_data_t *data)
 {
     uint32_t events = SUPERVISOR_EVENT_NONE;
@@ -158,11 +176,12 @@ static uint32_t evaluate_regular_events(const safety_limits_t *l,
         (l->angle_source == SAFETY_ANGLE_SOURCE_BOTH))
     {
         /* Nur Bewegung von der Grenze weg (nach aussen) ist ein Fehler. */
+        const int32_t rel = to_rel(zero_angle_mdeg, data->angle_mdeg);
+
         if (data->angle_valid &&
-            (outward_velocity_mdps(l, data->angle_mdeg, data->angle_velocity_mdps) >
+            (outward_velocity_mdps(l, rel, data->angle_velocity_mdps) >
              l->max_abs_velocity_mdps) &&
-            ((data->angle_mdeg < l->min_angle_mdeg) ||
-             (data->angle_mdeg > l->max_angle_mdeg)))
+            !rel_inside_band(l, rel))
         {
             events |= SUPERVISOR_EVENT_ANGLE_VELOCITY_TOO_HIGH;
         }
@@ -252,9 +271,11 @@ void SUPERVISOR_CONTROLLER_INIT(supervisor_controller_t *inst)
     inst->limit_stall_current_sum_mA = 0U;
     inst->limit_stall_samples = 0U;
     inst->drive_active = false;
+    inst->motion_stalled = false;
     inst->position_setpoint_mdeg = 0;
     inst->position_setpoint_known = false;
     RUNTIME_CONFIG_GET_DEFAULT_LIMITS(&inst->limits);
+    inst->zero_angle_mdeg = CAL_ZERO_ANGLE_MDEG;
 }
 
 void SUPERVISOR_CONTROLLER_SET_DRIVE_ACTIVE(supervisor_controller_t *inst, bool active)
@@ -266,6 +287,14 @@ void SUPERVISOR_CONTROLLER_SET_DRIVE_ACTIVE(supervisor_controller_t *inst, bool 
         {
             inst->position_setpoint_known = false;
         }
+    }
+}
+
+void SUPERVISOR_CONTROLLER_SET_MOTION_STALLED(supervisor_controller_t *inst, bool stalled)
+{
+    if (inst != NULL)
+    {
+        inst->motion_stalled = stalled;
     }
 }
 
@@ -287,7 +316,7 @@ bool SUPERVISOR_CONTROLLER_UPDATE(supervisor_controller_t *inst,
         return true;
     }
 
-    uint32_t events = evaluate_regular_events(&inst->limits, data);
+    uint32_t events = evaluate_regular_events(&inst->limits, inst->zero_angle_mdeg, data);
 
     /* Bewegung nach aussen nur bei aktivem Antrieb bewerten (wie beim
      * Haengen am Anschlag): Faellt die Wippe nach dem Abschalten zurueck auf
@@ -320,6 +349,11 @@ bool SUPERVISOR_CONTROLLER_UPDATE(supervisor_controller_t *inst,
     if (limit_stall_update(inst, data))
     {
         events |= SUPERVISOR_EVENT_LIMIT_STALL;
+    }
+
+    if (inst->motion_stalled)
+    {
+        events |= SUPERVISOR_EVENT_MOTION_STALLED;
     }
 
     publish_events(inst, false, events);
@@ -373,8 +407,10 @@ bool SUPERVISOR_CONTROLLER_RESET(supervisor_controller_t *inst,
 
     primask = __get_PRIMASK();
     __disable_irq();
-    if ((evaluate_regular_events(&inst->limits, data) != SUPERVISOR_EVENT_NONE) ||
-        (evaluate_current_events(&inst->limits, data) != SUPERVISOR_EVENT_NONE))
+    if ((evaluate_regular_events(&inst->limits, inst->zero_angle_mdeg, data) !=
+         SUPERVISOR_EVENT_NONE) ||
+        (evaluate_current_events(&inst->limits, data) != SUPERVISOR_EVENT_NONE) ||
+        inst->motion_stalled)
     {
         __set_PRIMASK(primask);
         return false;
@@ -414,6 +450,38 @@ bool SUPERVISOR_CONTROLLER_SET_LIMITS(supervisor_controller_t *inst,
     inst->limit_stall_active = false;
     __set_PRIMASK(primask);
     return true;
+}
+
+bool SUPERVISOR_CONTROLLER_SET_ZERO_ANGLE(supervisor_controller_t *inst,
+                                          int32_t zero_angle_mdeg)
+{
+    uint32_t primask;
+
+    if ((inst == NULL) || inst->drive_active ||
+        !RUNTIME_CONFIG_VALIDATE_ZERO_ANGLE(zero_angle_mdeg, &inst->limits))
+    {
+        return false;
+    }
+
+    primask = __get_PRIMASK();
+    __disable_irq();
+    inst->zero_angle_mdeg = zero_angle_mdeg;
+    inst->motion_confirm_samples = 0U;
+    inst->limit_stall_active = false;
+    __set_PRIMASK(primask);
+    return true;
+}
+
+int32_t SUPERVISOR_CONTROLLER_GET_ZERO_ANGLE(const supervisor_controller_t *inst)
+{
+    return (inst == NULL) ? CAL_ZERO_ANGLE_MDEG : inst->zero_angle_mdeg;
+}
+
+bool SUPERVISOR_CONTROLLER_IS_INSIDE_BAND(const supervisor_controller_t *inst,
+                                          int32_t angle_mdeg)
+{
+    return (inst != NULL) &&
+           rel_inside_band(&inst->limits, to_rel(inst->zero_angle_mdeg, angle_mdeg));
 }
 
 bool SUPERVISOR_CONTROLLER_IS_TRIPPED(const supervisor_controller_t *inst)

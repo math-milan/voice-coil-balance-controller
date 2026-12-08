@@ -23,18 +23,22 @@
 #include "common/error_handler.h"
 #include "controllers/supervisor_config.h"
 #include "hardware/adc_acquisition.h"
+#include "hardware/motion_irq.h"
+#include "controllers/motion_timing_config.h"
 #include "hardware/pwm.h"
 #include "comm/comm.h"
 #include "controllers/comm_config_service.h"
 
 #define SENSOR_STARTUP_TIMEOUT_MS 1000U
-#define SCHEDULER_CLOCK_HZ 72000000U
-#define SUPERVISOR_RESPONSE_DEADLINE_TICKS (SCHEDULER_CLOCK_HZ / SENSOR_CONTROLLER_MOTION_SAMPLE_RATE_HZ)
+#define SCHEDULER_CLOCK_HZ MOTION_CPU_CLOCK_HZ
+/* Supervisor periodisch im Monitortakt (100 Hz). */
+#define SUPERVISOR_PERIOD_TICKS MONITOR_PERIOD_TICKS
 #define SUPERVISOR_WCET_BUDGET_TICKS (SCHEDULER_CLOCK_HZ / 2000U)
 #define TELEMETRY_SERVICE_PERIOD_TICKS (SCHEDULER_CLOCK_HZ / 1000U)
+/* Vordergrund regelt nicht mehr (Motion im Interrupt): Ueberschreiten nur
+ * zaehlen (foreground_loop_overruns). Die SYSID-/Sprung-Ausgabe darf laenger
+ * dauern, ohne die Messung zu stoeren. */
 #define FOREGROUND_LOOP_BUDGET_TICKS (SCHEDULER_CLOCK_HZ / 500U)
-#define MOTION_RESPONSE_DEADLINE_TICKS (SCHEDULER_CLOCK_HZ / SENSOR_CONTROLLER_MOTION_SAMPLE_RATE_HZ)
-#define MOTION_WCET_BUDGET_TICKS (SCHEDULER_CLOCK_HZ / 2000U)
 
 enum
 {
@@ -58,8 +62,17 @@ static void bridge_off(step_response_application_t *inst)
 
 static bool sensors_ready(const sensor_data_t *sensors)
 {
-    return sensors->angle_valid && sensors->encoder1_valid && sensors->current_valid && sensors->vbus_valid &&
-           sensors->mosfet_temperature_valid;
+    return sensors->angle_valid && sensors->angle_raw_valid && sensors->encoder1_valid &&
+           sensors->current_valid && sensors->vbus_valid && sensors->mosfet_temperature_valid;
+}
+
+/* Fehler im Vordergrund: erst den Zustand setzen (der Motion-Interrupt regelt
+ * nur in MEASURING), dann die Bruecke abschalten. */
+static void enter_error(step_response_application_t *inst)
+{
+    inst->state = SR_APP_ERROR;
+    __asm__ volatile ("" ::: "memory");
+    bridge_off(inst);
 }
 
 static uint32_t scheduler_clock(void *context)
@@ -104,22 +117,27 @@ static void step_telemetry_task(void *context, uint32_t sequence, uint32_t misse
     }
     else
     {
-        COMM_TELEMETRY_UPDATE(&inst->sensor.data, &inst->motion,
-                              &inst->current, &inst->supervisor);
+        COMM_TELEMETRY_UPDATE(&inst->sensor.data, &inst->motion, &inst->current,
+                          &inst->supervisor,
+                          inst->scheduler.tasks[STEP_TASK_MOTION].max_execution_ticks);
     }
 }
 
 static void step_supervisor_task(void *context, uint32_t sequence, uint32_t missed)
 {
     step_response_application_t *inst = (step_response_application_t *)context;
+    /* Erst den Schnappschuss, dann die Uhr (siehe voice_coil_controller_application.c). */
     const sensor_data_t sensors = SENSOR_CONTROLLER_GET_DATA(&inst->sensor);
-    const uint32_t sample_age = DWT->CYCCNT - sensors.adc_sample_timestamp;
+    const uint32_t now = DWT->CYCCNT;
+    const uint32_t monitor_age = now - sensors.monitor_sample_timestamp;
+    const uint32_t motion_age = now - sensors.adc_sample_timestamp;
 
     (void)sequence;
+    SUPERVISOR_CONTROLLER_SET_MOTION_STALLED(&inst->supervisor, motion_age > MOTION_STALL_TIMEOUT_TICKS);
     (void)SUPERVISOR_CONTROLLER_UPDATE(
         &inst->supervisor,
         ((missed == 0U) &&
-         (sample_age < (2U * SUPERVISOR_RESPONSE_DEADLINE_TICKS))) ? &sensors : NULL);
+         (monitor_age < (2U * MONITOR_PERIOD_TICKS))) ? &sensors : NULL);
 }
 
 static int32_t abs_i32(int32_t v)
@@ -127,19 +145,18 @@ static int32_t abs_i32(int32_t v)
     return (v < 0) ? -v : v;
 }
 
-/* MECH_OP, Haltephase: Motion-Controller haelt den Arbeitspunkt; nach
- * MECH_OP_HOLD_MS in Ruhe startet der 10-kHz-Sprung mit dem aktuellen
- * Stromsollwert als Grundwert (Lageregelung aus, Strom eingefroren). */
-static void mech_op_motion(step_response_application_t *inst, uint32_t sequence, uint32_t missed)
+/* MECH_OP, Haltephase (Motion-Interrupt): Motion-Controller haelt den
+ * Arbeitspunkt; nach MECH_OP_HOLD_MS in Ruhe startet der 10-kHz-Sprung mit dem
+ * aktuellen Stromsollwert als Grundwert (Lageregelung aus, Strom eingefroren). */
+static void mech_op_motion(step_response_application_t *inst, uint32_t missed)
 {
-    const sensor_data_t sensors = SENSOR_CONTROLLER_GET_DATA(&inst->sensor);
+    const sensor_data_t *sensors = &inst->sensor.data;
 
     if (!inst->mech_op_holding)
     {
         return;     /* Sprung laeuft im Stromregler-Takt (step_response.c) */
     }
-    if ((missed != 0U) || (sensors.motion_sample_sequence != sequence) ||
-        !MOTION_CONTROLLER_UPDATE(&inst->motion, &sensors))
+    if ((missed != 0U) || !MOTION_CONTROLLER_UPDATE(&inst->motion, sensors))
     {
         inst->mech_op_holding = false;
         inst->mech_op_failed = true;
@@ -147,14 +164,14 @@ static void mech_op_motion(step_response_application_t *inst, uint32_t sequence,
     }
 
     SUPERVISOR_CONTROLLER_SET_POSITION_SETPOINT(&inst->supervisor,
-                                                inst->motion.position_setpoint_mdeg);
+                                                inst->motion.diag.position_setpoint_mdeg);
     CURRENT_CONTROLLER_SET_CURRENT_INT_32(&inst->current, inst->motion.current_setpoint_mA);
     CURRENT_CONTROLLER_ENABLE(&inst->current, true);
 
-    if ((inst->motion.position_setpoint_mdeg != inst->motion.position_target_mdeg) ||
-        (abs_i32(sensors.angle_mdeg - inst->mech_op_setpoint_mdeg) > MECH_OP_SETTLED_BAND_MDEG))
+    if ((inst->motion.diag.position_setpoint_mdeg != inst->motion.position_target_mdeg) ||
+        (abs_i32(sensors->angle_mdeg - inst->mech_op_setpoint_mdeg) > MECH_OP_SETTLED_BAND_MDEG))
     {
-        inst->mech_op_hold_left = (MECH_OP_HOLD_MS * SENSOR_CONTROLLER_MOTION_SAMPLE_RATE_HZ) / 1000U;
+        inst->mech_op_hold_left = (MECH_OP_HOLD_MS * MOTION_FS_HZ) / 1000U;
         return;
     }
     if (inst->mech_op_hold_left > 0U)
@@ -176,40 +193,44 @@ static void mech_op_motion(step_response_application_t *inst, uint32_t sequence,
         };
 
         inst->mech_op_holding = false;
-        if (!STEP_RESPONSE_START(&inst->step, &cfg, &sensors))
+        if (!STEP_RESPONSE_START(&inst->step, &cfg, sensors))
         {
             inst->mech_op_failed = true;
         }
     }
 }
 
-/* SYSID: Positions-/Drehzahlregler je Motion-Sample, Anregung addieren. */
+/* Motion-Takt (MOTION_FS_HZ, Motion-Interrupt): MECH_OP-Haltephase oder
+ * SYSID (Motion-Controller je Takt, Anregung addieren). Laeuft nur in
+ * MEASURING; die Startfunktionen setzen den Zustand zuletzt. */
 static void step_motion_task(void *context, uint32_t sequence, uint32_t missed)
 {
     step_response_application_t *inst = (step_response_application_t *)context;
-    const sensor_data_t sensors = SENSOR_CONTROLLER_GET_DATA(&inst->sensor);
+    const sensor_data_t *sensors = &inst->sensor.data;
     int32_t command_mA;
 
-    if ((inst->state == SR_APP_MEASURING) && inst->mech_op_mode)
-    {
-        mech_op_motion(inst, sequence, missed);
-        return;
-    }
-    if ((inst->state != SR_APP_MEASURING) || !inst->sysid_mode ||
-        !SYSID_IS_ACTIVE(&inst->sysid))
+    (void)sequence;
+    if (inst->state != SR_APP_MEASURING)
     {
         return;
     }
-    if ((missed != 0U) || (sensors.motion_sample_sequence != sequence) ||
-        !MOTION_CONTROLLER_UPDATE(&inst->motion, &sensors))
+    if (inst->mech_op_mode)
+    {
+        mech_op_motion(inst, missed);
+        return;
+    }
+    if (!inst->sysid_mode || !SYSID_IS_ACTIVE(&inst->sysid))
+    {
+        return;
+    }
+    if ((missed != 0U) || !MOTION_CONTROLLER_UPDATE(&inst->motion, sensors))
     {
         SYSID_ABORT(&inst->sysid, SYSID_ABORT_SENSOR);
         return;
     }
 
-    command_mA = SYSID_UPDATE(&inst->sysid, &sensors, inst->motion.current_setpoint_mA,
-                              SENSOR_CONTROLLER_GET_RAW_ANGLE_MDEG(&inst->sensor),
-                              inst->motion.position_setpoint_mdeg ==
+    command_mA = SYSID_UPDATE(&inst->sysid, sensors, inst->motion.current_setpoint_mA,
+                              inst->motion.diag.position_setpoint_mdeg ==
                                   inst->motion.position_target_mdeg);
     if (!SYSID_IS_ACTIVE(&inst->sysid))
     {
@@ -217,8 +238,23 @@ static void step_motion_task(void *context, uint32_t sequence, uint32_t missed)
     }
 
     SUPERVISOR_CONTROLLER_SET_POSITION_SETPOINT(&inst->supervisor,
-                                                inst->motion.position_setpoint_mdeg);
+                                                inst->motion.diag.position_setpoint_mdeg);
     CURRENT_CONTROLLER_SET_CURRENT_INT_32(&inst->current, command_mA);
+}
+
+/* Motion-Interrupt (motion_irq.c): nach jedem fertigen ADC-Block. */
+static void step_motion_irq(void *context)
+{
+    step_response_application_t *inst = (step_response_application_t *)context;
+
+    if (!SENSOR_CONTROLLER_MOTION_UPDATE(&inst->sensor))
+    {
+        return;
+    }
+    (void)TASK_SCHEDULER_NOTIFY_EVENT_ISR(&inst->scheduler, STEP_TASK_MOTION,
+                                         inst->sensor.data.motion_sample_sequence,
+                                         inst->sensor.data.adc_sample_timestamp);
+    (void)TASK_SCHEDULER_DISPATCH_ISR(&inst->scheduler, STEP_TASK_MOTION, DWT->CYCCNT);
     CURRENT_CONTROLLER_ENABLE(&inst->current, true);
 }
 
@@ -233,9 +269,8 @@ static void step_record_loop_time(step_response_application_t *inst,
     }
     if (elapsed > FOREGROUND_LOOP_BUDGET_TICKS)
     {
+        /* Nur Warnung: Motion und Stromregler laufen im Interrupt. */
         inst->foreground_loop_overruns++;
-        bridge_off(inst);
-        inst->state = SR_APP_ERROR;
     }
 }
 
@@ -337,7 +372,7 @@ static bool start_mech_op(step_response_application_t *inst, int32_t setpoint_md
     const sensor_data_t sensors = SENSOR_CONTROLLER_GET_DATA(&inst->sensor);
 
     if ((step_mA == 0) || (abs_i32(step_mA) > MECH_OP_MAX_STEP_MA) ||
-        (setpoint_mdeg <= SUPERVISOR_MIN_ANGLE_MDEG) || (setpoint_mdeg >= SUPERVISOR_MAX_ANGLE_MDEG))
+        !SUPERVISOR_CONTROLLER_IS_INSIDE_BAND(&inst->supervisor, setpoint_mdeg))
     {
         reply("#ERR MECH_OP step must be 1..MECH_OP_MAX_STEP_MA, setpoint inside supervisor band\r\n");
         return false;
@@ -358,7 +393,7 @@ static bool start_mech_op(step_response_application_t *inst, int32_t setpoint_md
 
     inst->mech_op_setpoint_mdeg = setpoint_mdeg;
     inst->mech_op_step_mA = step_mA;
-    inst->mech_op_hold_left = (MECH_OP_HOLD_MS * SENSOR_CONTROLLER_MOTION_SAMPLE_RATE_HZ) / 1000U;
+    inst->mech_op_hold_left = (MECH_OP_HOLD_MS * MOTION_FS_HZ) / 1000U;
     inst->mech_op_failed = false;
     inst->mech_op_holding = true;
     inst->mech_op_mode = true;
@@ -398,12 +433,10 @@ static bool start_sysid(step_response_application_t *inst, const sysid_config_t 
 
     /* Regler frisch; der Sollwert wird vom Istwinkel aus gerampt. */
     MOTION_CONTROLLER_SET_POSITION_SETPOINT(&inst->motion, cfg->setpoint_mdeg);
-    inst->sysid.position_kp_q16 = inst->motion.position_pi.kp;
-    inst->sysid.position_ki_q16 = inst->motion.position_pi.ki;
-    inst->sysid.speed_kp_q16 = inst->motion.speed_pi.kp;
-    inst->sysid.speed_ki_q16 = inst->motion.speed_pi.ki;
+    inst->sysid.stiffness_kp_q16 = inst->motion.stiffness_gain.kp;
+    inst->sysid.damping_kp_q16 = inst->motion.damping_gain.kp;
     /* Haltestrom-Kennlinie am Arbeitspunkt (motion_controller.c). */
-    inst->sysid.feedforward_mA = MOTION_CONTROLLER_HOLD_CURRENT_MA(cfg->setpoint_mdeg);
+    inst->sysid.feedforward_mA = MOTION_CONTROLLER_HOLD_CURRENT_MA(&inst->motion, cfg->setpoint_mdeg);
 
     CURRENT_CONTROLLER_SET_OPEN_LOOP(&inst->current, false, 0);
     CURRENT_CONTROLLER_SET_CURRENT_INT_32(&inst->current, 0);
@@ -920,8 +953,8 @@ static void execute_command(step_response_application_t *inst, char *line)
             }
             else if (inst->mech_op_mode && inst->mech_op_holding)
             {
-                /* Motion-Task und update_measuring laufen im selben
-                 * Vordergrund; der Abbruch wird dort ausgefuehrt. */
+                /* Der Motion-Interrupt prueft mech_op_holding zuerst und
+                 * regelt danach nicht mehr; update_measuring schaltet ab. */
                 inst->mech_op_holding = false;
                 inst->mech_op_failed = true;
             }
@@ -1064,8 +1097,8 @@ bool STEP_RESPONSE_APPLICATION_INIT(step_response_application_t *inst, I2C_Handl
             .execution_context = TASK_SCHEDULER_CONTEXT_FOREGROUND,
             .priority = TASK_SCHEDULER_PRIORITY_CRITICAL,
             .input_rate_hz = 0U,
-            .period_ticks = SUPERVISOR_RESPONSE_DEADLINE_TICKS,
-            .response_deadline_ticks = SUPERVISOR_RESPONSE_DEADLINE_TICKS,
+            .period_ticks = SUPERVISOR_PERIOD_TICKS,
+            .response_deadline_ticks = SUPERVISOR_PERIOD_TICKS,
             .wcet_budget_ticks = SUPERVISOR_WCET_BUDGET_TICKS,
             .initial_sequence = 0U,
         };
@@ -1073,11 +1106,11 @@ bool STEP_RESPONSE_APPLICATION_INIT(step_response_application_t *inst, I2C_Handl
             .run = step_motion_task,
             .context = inst,
             .trigger = TASK_SCHEDULER_EVENT,
-            .execution_context = TASK_SCHEDULER_CONTEXT_FOREGROUND,
+            .execution_context = TASK_SCHEDULER_CONTEXT_ISR,
             .priority = TASK_SCHEDULER_PRIORITY_CONTROL,
             .input_rate_hz = SENSOR_CONTROLLER_MOTION_SAMPLE_RATE_HZ,
             .period_ticks = 0U,
-            .response_deadline_ticks = MOTION_RESPONSE_DEADLINE_TICKS,
+            .response_deadline_ticks = MOTION_PERIOD_TICKS,
             .wcet_budget_ticks = MOTION_WCET_BUDGET_TICKS,
             .initial_sequence = inst->sensor.data.motion_sample_sequence,
         };
@@ -1103,9 +1136,9 @@ bool STEP_RESPONSE_APPLICATION_INIT(step_response_application_t *inst, I2C_Handl
         }
     }
 
+    MOTION_IRQ_INIT(step_motion_irq, inst);
     ADC_Acquisition_Start();
     Motor_PWM_Start();
-    inst->scheduled_motion_sequence = inst->sensor.data.motion_sample_sequence;
     inst->initialized = true;
 
     return true;
@@ -1122,21 +1155,13 @@ void STEP_RESPONSE_APPLICATION_UPDATE(step_response_application_t *inst)
 
     loop_start = DWT->CYCCNT;
     SENSOR_CONTROLLER_UPDATE(&inst->sensor);
-    if (inst->sensor.data.motion_sample_sequence != inst->scheduled_motion_sequence)
-    {
-        inst->scheduled_motion_sequence = inst->sensor.data.motion_sample_sequence;
-        (void)TASK_SCHEDULER_NOTIFY_EVENT_ISR(&inst->scheduler, STEP_TASK_MOTION,
-                                             inst->scheduled_motion_sequence,
-                                             inst->sensor.data.adc_sample_timestamp);
-    }
     (void)TASK_SCHEDULER_RUN_ONE(&inst->scheduler, DWT->CYCCNT);
     if ((inst->scheduler.tasks[STEP_TASK_SUPERVISOR].missed_deadlines != inst->supervisor_missed_ack) ||
         (inst->scheduler.tasks[STEP_TASK_SUPERVISOR].wcet_overruns != inst->supervisor_wcet_ack) ||
         (inst->scheduler.tasks[STEP_TASK_MOTION].missed_deadlines != inst->motion_missed_ack) ||
         (inst->scheduler.tasks[STEP_TASK_MOTION].wcet_overruns != inst->motion_wcet_ack))
     {
-        bridge_off(inst);
-        inst->state = SR_APP_ERROR;
+        enter_error(inst);
     }
     if (TASK_SCHEDULER_HAS_READY(&inst->scheduler, DWT->CYCCNT,
                                  TASK_SCHEDULER_PRIORITY_CRITICAL))
@@ -1158,8 +1183,7 @@ void STEP_RESPONSE_APPLICATION_UPDATE(step_response_application_t *inst)
         case SR_APP_DUMPING:   break;
         case SR_APP_ERROR:     update_error(inst);     break;
         default:
-            bridge_off(inst);
-            inst->state = SR_APP_ERROR;
+            enter_error(inst);
             break;
     }
     step_record_loop_time(inst, loop_start);

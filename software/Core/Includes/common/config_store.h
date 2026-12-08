@@ -28,7 +28,16 @@
 #include "common/runtime_config.h"
 
 #define CONFIG_STORE_MAGIC            (0xC0F6U)
-#define CONFIG_STORE_FORMAT_VERSION   (1U)
+/* Version 2 (12/2026, docs/arbeitspaket-bandbreite-5x-code.md C9): die Gains
+ * position/speed (Kp [1/s], Kv [mA/mdps]) wurden zu stiffness/damping
+ * (Kp_i [mA/mdeg], Kd [mA/mdps]). Gleiches Layout, andere Bedeutung: ein
+ * Datensatz der Version 1 wird als CONFIG_ERR_VERSION abgelehnt (Defaults,
+ * Motorfreigabe gesperrt bis neu gespeichert oder akzeptiert).
+ * Version 3 (12/2026): Nullpunkt der Wippe (zero_angle_mdeg) neu, die
+ * Winkelgrenzen min/max_angle_mdeg sind jetzt relativ zu diesem Nullpunkt,
+ * limit_stall_time_ms als u16. Datensaetze der Version 2 werden ebenso als
+ * CONFIG_ERR_VERSION abgelehnt. */
+#define CONFIG_STORE_FORMAT_VERSION   (3U)
 #define CONFIG_STORE_SLOT_COUNT       (2U)
 #define CONFIG_STORE_SLOT_SIZE        (128U)
 #define CONFIG_STORE_BASE_ADDRESS     (0U)

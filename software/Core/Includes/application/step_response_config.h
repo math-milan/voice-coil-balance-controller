@@ -138,9 +138,11 @@
 #ifndef SYSID_AUTO_AMPLITUDE_MA
 #define SYSID_AUTO_AMPLITUDE_MA    40
 #endif
-/* Aufgezeichnete Perioden zu je 2 s (max. 5 wegen 12-KB-Puffer). */
+/* Aufgezeichnete Perioden zu je 0.5 s (1 kHz, N = 500). Max. 3 wegen des
+ * 12-KB-Puffers (8 Byte je Sample = 1536 Samples); fuer feinere Aufloesung
+ * mehrere Laeufe mitteln (tools/sysid_fit.py mit mehreren Dateien). */
 #ifndef SYSID_AUTO_PERIODS
-#define SYSID_AUTO_PERIODS         5U
+#define SYSID_AUTO_PERIODS         3U
 #endif
 /* Einschwingzeit am Arbeitspunkt vor der Anregung. */
 #ifndef SYSID_AUTO_HOLD_MS

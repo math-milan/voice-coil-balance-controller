@@ -3,11 +3,14 @@
  *
  * Systemidentifikation im geschlossenen Kreis am Arbeitspunkt.
  *
- * Positions- und Drehzahlregler (motion_controller) halten die Wippe auf dem
- * Sollwinkel. Auf ihren Stromsollwert wird eine kleine periodische
- * Multisinus-Anregung r addiert (sysid_multisine_table.h, 0.5..40 Hz).
- * Je Motion-Sample (100 Hz) werden Anregung, Stromsollwert, Strom, Winkel
- * (gefiltert und roh) und Winkelgeschwindigkeit aufgezeichnet.
+ * Der Motion-Controller (Kp_i/Kd mit Beobachter) haelt die Wippe auf dem
+ * Sollwinkel. Auf seinen Stromsollwert wird eine kleine periodische
+ * Multisinus-Anregung r addiert (sysid_multisine_table.h, 2..100 Hz).
+ * Je Motion-Takt (MOTION_FS_HZ = 1 kHz, im Motion-Interrupt) werden
+ * Anregung, Stromsollwert, Strom und Rohwinkel aufgezeichnet (8 Byte;
+ * 12-KB-Puffer = 1536 Samples = 3 Perioden zu 0.5 s). Gefilterter Winkel und
+ * Geschwindigkeit entfallen: sie kommen aus dem 100-Hz-Monitorpfad und sind
+ * fuer den Fit nicht noetig.
  *
  * Ablauf:
  *   HOLD     Regler rampt auf den Sollwinkel und schwingt danach hold_ms ein
@@ -19,7 +22,6 @@
  *   Strecke   P(jw) = S_theta,r / S_i,r      (Strom -> Winkel, unverfaelscht
  *                                             durch die Rueckfuehrung)
  *   Regelkreis L(jw) = -S_u,r / S_i,r         (u = Reglerausgang = i_cmd - r)
- *   Sensorkette Winkel/Geschwindigkeit gegen den Rohwinkel.
  */
 #ifndef APPLICATION_SYSID_H_
 #define APPLICATION_SYSID_H_
@@ -61,21 +63,19 @@ typedef struct
     int32_t max_deviation_mdeg; /* Abbruch bei groesserer Abweichung waehrend der Anregung */
 } sysid_config_t;
 
-/* 12 Byte je Sample; Winkel relativ zum Arbeitspunkt. */
+/* 8 Byte je Sample; Winkel relativ zum Arbeitspunkt. */
 typedef struct
 {
     int16_t excitation_mA;      /* r */
     int16_t command_mA;         /* an den Stromregler: Reglerausgang + r */
     int16_t current_mA;         /* gemessener Strom */
-    int16_t angle_mdeg;         /* gefilterter Winkel - Arbeitspunkt (Reglereingang) */
-    int16_t angle_raw_mdeg;     /* nur blockgemittelter Winkel - Arbeitspunkt */
-    int16_t velocity_10mdps;    /* Winkelgeschwindigkeit / 10 (Reglereingang) */
+    int16_t angle_raw_mdeg;     /* Rohwinkel (1-ms-Blockmittel) - Arbeitspunkt (Reglereingang) */
 } sysid_sample_t;
 
 typedef struct
 {
     sysid_config_t cfg;
-    sysid_state_t state;
+    volatile sysid_state_t state; /* Motion-Interrupt und Vordergrund */
     sysid_abort_reason_t abort_reason;
 
     sysid_sample_t *buffer;
@@ -88,10 +88,8 @@ typedef struct
     /* Randbedingungen fuer die Auswertung */
     int32_t vbus_mV;
     int32_t mosfet_temperature_mC;
-    int32_t position_kp_q16;
-    int32_t position_ki_q16;
-    int32_t speed_kp_q16;
-    int32_t speed_ki_q16;
+    int32_t stiffness_kp_q16;   /* Kp_i [mA/mdeg] Q16 */
+    int32_t damping_kp_q16;     /* Kd [mA/mdps] Q16 */
     int32_t feedforward_mA;
 
     bool dump_active;
@@ -110,10 +108,9 @@ void SYSID_INIT(sysid_t *inst);
 bool SYSID_START(sysid_t *inst, const sysid_config_t *cfg, const sensor_data_t *sensors);
 
 /*
- * Je Motion-Sample nach MOTION_CONTROLLER_UPDATE aufrufen.
+ * Je Motion-Takt nach MOTION_CONTROLLER_UPDATE aufrufen (Motion-Interrupt).
  * controller_mA: Stromsollwert des Motion-Controllers (inkl. Vorsteuerung).
- * raw_angle_mdeg: nur blockgemittelter Winkel ohne Nullpunkt-Korrektur abzgl.
- *                 Nullpunkt (gleiche Skala wie sensors->angle_mdeg).
+ * Winkel: sensors->angle_raw_mdeg (Regelpfad, 1-ms-Blockmittel).
  * at_setpoint: Sollwert-Rampe des Positionsreglers hat das Ziel erreicht;
  *              erst dann laeuft die Haltezeit hold_ms.
  * Liefert den Stromsollwert fuer den Stromregler (controller_mA + Anregung).
@@ -121,7 +118,6 @@ bool SYSID_START(sysid_t *inst, const sysid_config_t *cfg, const sensor_data_t *
 int32_t SYSID_UPDATE(sysid_t *inst,
                      const sensor_data_t *sensors,
                      int32_t controller_mA,
-                     int32_t raw_angle_mdeg,
                      bool at_setpoint);
 
 void SYSID_ABORT(sysid_t *inst, sysid_abort_reason_t reason);

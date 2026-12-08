@@ -11,6 +11,8 @@
 
 #include "common/error_handler.h"
 #include "hardware/adc_acquisition.h"
+#include "hardware/motion_irq.h"
+#include "controllers/motion_timing_config.h"
 #include "hardware/led.h"
 #include "hardware/pwm.h"
 #include "comm/comm.h"
@@ -18,9 +20,11 @@
 
 #define DC_INITIAL_SPEED_SETPOINT 0 /* TODO: Einheit/Startwert */
 #define SENSOR_STARTUP_TIMEOUT_MS 1000U
-#define SCHEDULER_CLOCK_HZ 72000000U
-#define MOTION_RESPONSE_DEADLINE_TICKS (SCHEDULER_CLOCK_HZ / SENSOR_CONTROLLER_MOTION_SAMPLE_RATE_HZ)
-#define MOTION_WCET_BUDGET_TICKS (SCHEDULER_CLOCK_HZ / 2000U)
+#define SCHEDULER_CLOCK_HZ MOTION_CPU_CLOCK_HZ
+/* Die Vorlage regelt (noch) im Vordergrund auf dem Monitorpfad (100 Hz);
+ * der 1-kHz-Regelpfad laeuft im Motion-Interrupt nur mit (Blockbildung). */
+#define DC_CONTROL_PERIOD_TICKS MONITOR_PERIOD_TICKS
+#define DC_WCET_BUDGET_TICKS (SCHEDULER_CLOCK_HZ / 2000U)
 #define TELEMETRY_SERVICE_PERIOD_TICKS (SCHEDULER_CLOCK_HZ / 1000U)
 #define FOREGROUND_LOOP_BUDGET_TICKS (SCHEDULER_CLOCK_HZ / 500U)
 #define STATUS_LED_BLINK_HALF_PERIOD_MS 250U
@@ -81,10 +85,12 @@ static void dc_supervisor_task(void *context, uint32_t sequence, uint32_t missed
 {
     dc_motor_controller_application_t *inst = (dc_motor_controller_application_t *)context;
     const sensor_data_t sensors = SENSOR_CONTROLLER_GET_DATA(&inst->sensor);
-    const uint32_t sample_age = DWT->CYCCNT - sensors.adc_sample_timestamp;
+    const uint32_t sample_age = DWT->CYCCNT - sensors.monitor_sample_timestamp;
 
     (void)sequence;
-    if (SUPERVISOR_CONTROLLER_UPDATE(&inst->supervisor, ((missed == 0U) && (sample_age < (2U * MOTION_RESPONSE_DEADLINE_TICKS))) ? &sensors : NULL))
+    SUPERVISOR_CONTROLLER_SET_MOTION_STALLED(&inst->supervisor,
+                                             (DWT->CYCCNT - sensors.adc_sample_timestamp) > MOTION_STALL_TIMEOUT_TICKS);
+    if (SUPERVISOR_CONTROLLER_UPDATE(&inst->supervisor, ((missed == 0U) && (sample_age < (2U * DC_CONTROL_PERIOD_TICKS))) ? &sensors : NULL))
     {
         dc_motor_disable(inst);
         inst->state = DC_CTR_ERROR;
@@ -103,7 +109,7 @@ static void dc_motion_task(void *context, uint32_t sequence, uint32_t missed)
         return;
     }
     if ((inst->state != DC_CTR_RUN) ||
-        (sensors.motion_sample_sequence != sequence) ||
+        (sensors.monitor_sample_sequence != sequence) ||
         !dc_motor_sensors_ready(&sensors))
     {
         return;
@@ -124,6 +130,14 @@ static void dc_motion_task(void *context, uint32_t sequence, uint32_t missed)
     CURRENT_CONTROLLER_ENABLE(&inst->current, true);
 }
 
+/* Motion-Interrupt: nur Blockbildung des Regelpfads und des Monitorpfads. */
+static void dc_motion_irq(void *context)
+{
+    dc_motor_controller_application_t *inst = (dc_motor_controller_application_t *)context;
+
+    (void)SENSOR_CONTROLLER_MOTION_UPDATE(&inst->sensor);
+}
+
 static void dc_telemetry_task(void *context, uint32_t sequence, uint32_t missed)
 {
     dc_motor_controller_application_t *inst = (dc_motor_controller_application_t *)context;
@@ -132,7 +146,8 @@ static void dc_telemetry_task(void *context, uint32_t sequence, uint32_t missed)
     (void)missed;
     /* Ohne Positions-/Drehzahlkaskade: motion == NULL, die Spalten sind 0.
      * TODO: DC-spezifische Telemetriespalten (Drehzahlregler). */
-    COMM_TELEMETRY_UPDATE(&inst->sensor.data, NULL, &inst->current, &inst->supervisor);
+    COMM_TELEMETRY_UPDATE(&inst->sensor.data, NULL, &inst->current, &inst->supervisor,
+                          inst->scheduler.tasks[DC_TASK_MOTION].max_execution_ticks);
     COMM_CONFIG_SERVICE_PROCESS(NULL);   /* TODO: Config-Manager anbinden */
 }
 
@@ -146,9 +161,8 @@ static void dc_record_loop_time(dc_motor_controller_application_t *inst, uint32_
     }
     if (elapsed > FOREGROUND_LOOP_BUDGET_TICKS)
     {
+        /* Nur Warnung (wie voice_coil_controller_application.c). */
         inst->foreground_loop_overruns++;
-        dc_motor_disable(inst);
-        inst->state = DC_CTR_ERROR;
     }
 }
 
@@ -254,9 +268,9 @@ bool DC_MOTOR_CONTROLLER_APPLICATION_INIT(dc_motor_controller_application_t *ins
             .execution_context = TASK_SCHEDULER_CONTEXT_FOREGROUND,
             .priority = TASK_SCHEDULER_PRIORITY_CRITICAL,
             .input_rate_hz = 0U,
-            .period_ticks = MOTION_RESPONSE_DEADLINE_TICKS,
-            .response_deadline_ticks = MOTION_RESPONSE_DEADLINE_TICKS,
-            .wcet_budget_ticks = MOTION_WCET_BUDGET_TICKS,
+            .period_ticks = DC_CONTROL_PERIOD_TICKS,
+            .response_deadline_ticks = DC_CONTROL_PERIOD_TICKS,
+            .wcet_budget_ticks = DC_WCET_BUDGET_TICKS,
             .initial_sequence = 0U,
         };
         const task_scheduler_task_config_t motion_task = {
@@ -265,11 +279,11 @@ bool DC_MOTOR_CONTROLLER_APPLICATION_INIT(dc_motor_controller_application_t *ins
             .trigger = TASK_SCHEDULER_EVENT,
             .execution_context = TASK_SCHEDULER_CONTEXT_FOREGROUND,
             .priority = TASK_SCHEDULER_PRIORITY_CONTROL,
-            .input_rate_hz = SENSOR_CONTROLLER_MOTION_SAMPLE_RATE_HZ,
+            .input_rate_hz = SENSOR_CONTROLLER_MONITOR_SAMPLE_RATE_HZ,
             .period_ticks = 0U,
-            .response_deadline_ticks = MOTION_RESPONSE_DEADLINE_TICKS,
-            .wcet_budget_ticks = MOTION_WCET_BUDGET_TICKS,
-            .initial_sequence = inst->sensor.data.motion_sample_sequence,
+            .response_deadline_ticks = DC_CONTROL_PERIOD_TICKS,
+            .wcet_budget_ticks = DC_WCET_BUDGET_TICKS,
+            .initial_sequence = inst->sensor.data.monitor_sample_sequence,
         };
         const task_scheduler_task_config_t telemetry_task = {
             .run = dc_telemetry_task,
@@ -280,7 +294,7 @@ bool DC_MOTOR_CONTROLLER_APPLICATION_INIT(dc_motor_controller_application_t *ins
             .input_rate_hz = 0U,
             .period_ticks = TELEMETRY_SERVICE_PERIOD_TICKS,
             .response_deadline_ticks = 3U * TELEMETRY_SERVICE_PERIOD_TICKS,
-            .wcet_budget_ticks = MOTION_WCET_BUDGET_TICKS,
+            .wcet_budget_ticks = DC_WCET_BUDGET_TICKS,
             .initial_sequence = 0U,
         };
 
@@ -293,10 +307,11 @@ bool DC_MOTOR_CONTROLLER_APPLICATION_INIT(dc_motor_controller_application_t *ins
         }
     }
 
+    MOTION_IRQ_INIT(dc_motion_irq, inst);
     ADC_Acquisition_Start();
     Motor_PWM_Start();
 
-    inst->scheduled_motion_sequence = inst->sensor.data.motion_sample_sequence;
+    inst->scheduled_motion_sequence = inst->sensor.data.monitor_sample_sequence;
     inst->startup_tick = HAL_GetTick();
     inst->initialized = true;
 
@@ -338,12 +353,12 @@ void DC_MOTOR_CONTROLLER_APPLICATION_UPDATE(dc_motor_controller_application_t *i
     loop_start = DWT->CYCCNT;
     SENSOR_CONTROLLER_UPDATE(&inst->sensor);
 
-    if (inst->sensor.data.motion_sample_sequence != inst->scheduled_motion_sequence)
+    if (inst->sensor.data.monitor_sample_sequence != inst->scheduled_motion_sequence)
     {
-        inst->scheduled_motion_sequence = inst->sensor.data.motion_sample_sequence;
+        inst->scheduled_motion_sequence = inst->sensor.data.monitor_sample_sequence;
         (void)TASK_SCHEDULER_NOTIFY_EVENT_ISR(&inst->scheduler, DC_TASK_MOTION,
                                              inst->scheduled_motion_sequence,
-                                             inst->sensor.data.adc_sample_timestamp);
+                                             inst->sensor.data.monitor_sample_timestamp);
     }
     (void)TASK_SCHEDULER_RUN_ONE(&inst->scheduler, DWT->CYCCNT);
 

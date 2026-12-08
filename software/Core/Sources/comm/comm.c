@@ -9,6 +9,7 @@
 #include <string.h>
 
 #include "comm/comm_link.h"
+#include "controllers/motion_timing_config.h"
 #include "stm32f1xx_hal.h"
 
 /* Spaltennamen der CSV-Telemetrie (Reihenfolge = COMM_TELEMETRY_UPDATE). */
@@ -19,10 +20,10 @@ static const char telemetry_header[] =
     "menu_index_count,overvoltage_irq,angle_valid,current_valid,"
     "pt1000_valid,mosfet_temperature_valid,vbus_valid,encoder1_valid,"
     "menu_encoder_valid,position_setpoint_mdeg,"
-    "speed_setpoint_mdps,motion_current_setpoint_mA,current_setpoint_mA,"
-    "position_error_mdeg,position_output_mdps,speed_error_mdps,"
-    "speed_output_mA,current_error_mA,current_output,"
-    "supervisor_tripped,supervisor_latched_events\r\n";
+    "velocity_ff_mdps,motion_current_setpoint_mA,current_setpoint_mA,"
+    "position_error_mdeg,u_p_mA,u_d_mA,obs_load_mA,obs_velocity_mdps,"
+    "hold_ff_mA,motion_wcet_us,current_error_mA,current_output,"
+    "supervisor_tripped,supervisor_latched_events,weight_mg,weight_valid\r\n";
 
 typedef struct
 {
@@ -295,9 +296,10 @@ static void csv_u32(csv_line_t *line, uint32_t value)
 void COMM_TELEMETRY_UPDATE(const sensor_data_t *sensors,
                            const motion_controller_t *motion,
                            const current_controller_t *current,
-                           const supervisor_controller_t *supervisor)
+                           const supervisor_controller_t *supervisor,
+                           uint32_t motion_wcet_ticks)
 {
-    static const motion_controller_t no_motion;   /* Nullwerte, falls motion == NULL */
+    motion_diag_t diag = { 0 };                   /* Nullwerte, falls motion == NULL */
     char buffer[COMM_FRAME_MAX_PAYLOAD];
     csv_line_t line = { buffer, sizeof(buffer), 0U, false };
     uint32_t now;
@@ -309,10 +311,6 @@ void COMM_TELEMETRY_UPDATE(const sensor_data_t *sensors,
     {
         return;
     }
-    if (motion == NULL)
-    {
-        motion = &no_motion;
-    }
 
     now = HAL_GetTick();
     if ((uint32_t)(now - comm.last_telemetry_tick) < COMM_TELEMETRY_INTERVAL_MS)
@@ -320,6 +318,13 @@ void COMM_TELEMETRY_UPDATE(const sensor_data_t *sensors,
         return;
     }
     comm.last_telemetry_tick = now;
+
+    /* Motion-Werte als konsistenter Schnappschuss (Seqlock), nicht aus der
+     * im Motion-Interrupt laufenden Struktur. */
+    if (motion != NULL)
+    {
+        MOTION_CONTROLLER_GET_DIAG(motion, &diag);
+    }
 
     /* Kein Platz: Zeile auslassen statt den Ring zu verstopfen. */
     if (COMM_LINK_TX_FREE() < COMM_FRAME_MAX_SIZE)
@@ -348,18 +353,23 @@ void COMM_TELEMETRY_UPDATE(const sensor_data_t *sensors,
     csv_u32(&line, (uint32_t)sensors->vbus_valid);
     csv_u32(&line, (uint32_t)sensors->encoder1_valid);
     csv_u32(&line, (uint32_t)sensors->menu_encoder_valid);
-    csv_i32(&line, (int32_t)motion->position_setpoint_mdeg);
-    csv_i32(&line, (int32_t)motion->speed_setpoint_mdps);
-    csv_i32(&line, (int32_t)motion->current_setpoint_mA);
+    csv_i32(&line, diag.position_setpoint_mdeg);
+    csv_i32(&line, diag.velocity_feedforward_mdps);
+    csv_i32(&line, diag.current_setpoint_mA);
     csv_i32(&line, (int32_t)current->current_setpoint);
-    csv_i32(&line, (int32_t)motion->position_error_mdeg);
-    csv_i32(&line, (int32_t)motion->position_output_mdps);
-    csv_i32(&line, (int32_t)motion->speed_error_mdps);
-    csv_i32(&line, (int32_t)motion->speed_output_mA);
+    csv_i32(&line, diag.position_error_mdeg);
+    csv_i32(&line, diag.u_p_mA);
+    csv_i32(&line, diag.u_d_mA);
+    csv_i32(&line, diag.obs_load_mA);
+    csv_i32(&line, diag.obs_velocity_mdps);
+    csv_i32(&line, diag.hold_feedforward_mA);
+    csv_u32(&line, motion_wcet_ticks / (MOTION_CPU_CLOCK_HZ / 1000000U));
     csv_i32(&line, (int32_t)current->last_error);
     csv_i32(&line, (int32_t)current->last_output);
     csv_u32(&line, (uint32_t)SUPERVISOR_CONTROLLER_IS_TRIPPED(supervisor));
     csv_u32(&line, SUPERVISOR_CONTROLLER_GET_LATCHED_EVENTS(supervisor));
+    csv_i32(&line, sensors->weight_mg);
+    csv_u32(&line, (uint32_t)sensors->weight_valid);
     csv_put_char(&line, '\r');
     csv_put_char(&line, '\n');
 

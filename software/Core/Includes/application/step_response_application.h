@@ -41,20 +41,21 @@ typedef struct
     sysid_t sysid;
     task_scheduler_t scheduler;
 
-    /* Positions-/Drehzahlregler: nur waehrend SYSID aktiv, sonst fuer die
-     * CSV-Telemetrie (Spalten = 0). */
+    /* Motion-Controller (Kp_i/Kd, Motion-Interrupt): nur waehrend SYSID und
+     * MECH_OP aktiv, sonst fuer die CSV-Telemetrie (Spalten = 0). */
     motion_controller_t motion;
-    uint32_t scheduled_motion_sequence;
     bool sysid_mode;                /* laufende/letzte Messung ist SYSID */
     /* MECH_OP: Sprung am Arbeitspunkt (step_response_config.h) */
     bool mech_op_mode;              /* laufende/letzte Messung ist MECH_OP */
-    bool mech_op_holding;           /* Motion-Controller haelt den Arbeitspunkt */
-    bool mech_op_failed;            /* Abbruch vor dem Sprung */
+    volatile bool mech_op_holding;  /* Motion-Controller haelt den Arbeitspunkt */
+    volatile bool mech_op_failed;   /* Abbruch vor dem Sprung */
     uint32_t mech_op_hold_left;     /* Motion-Takte bis zum Sprung */
     int32_t mech_op_setpoint_mdeg;
     int32_t mech_op_step_mA;
 
-    step_response_application_state_t state;
+    /* Der Motion-Interrupt regelt nur in MEASURING; Startfunktionen setzen
+     * den Zustand zuletzt, Fehler setzen ERROR vor dem Abschalten. */
+    volatile step_response_application_state_t state;
     bool initialized;
     uint32_t startup_tick;
     uint32_t startup_report_tick;   /* letzte Anlauf-Diagnosemeldung */

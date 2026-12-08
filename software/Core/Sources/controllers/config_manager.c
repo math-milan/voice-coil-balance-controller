@@ -9,6 +9,9 @@
 #include <stddef.h>
 #include <string.h>
 
+#include "common/calibration_config.h"
+#include "controllers/controller_gains_config.h"
+
 static config_status_t map_store_status(config_store_status_t status, const eeprom_24xx_t *eeprom)
 {
     switch (status)
@@ -80,6 +83,24 @@ static void apply_calibration(config_manager_t *manager, calibration_id_t id)
     }
 }
 
+/* Nullpunkt als Bezug der Haltestrom-Kennlinie und Positionssollwert der
+ * Regelung (nur bei inaktivem Antrieb aufgerufen; der Motion-Interrupt
+ * regelt dann nicht). */
+static void apply_zero_setpoint(config_manager_t *manager)
+{
+    uint32_t primask;
+
+    if (manager->bind.motion != NULL)
+    {
+        primask = __get_PRIMASK();
+        __disable_irq();
+        MOTION_CONTROLLER_SET_ZERO_ANGLE(manager->bind.motion, manager->active.zero_angle_mdeg);
+        MOTION_CONTROLLER_SET_POSITION_SETPOINT(manager->bind.motion,
+                                                manager->active.zero_angle_mdeg);
+        __set_PRIMASK(primask);
+    }
+}
+
 static config_status_t apply_all(config_manager_t *manager)
 {
     uint32_t i;
@@ -90,18 +111,21 @@ static config_status_t apply_all(config_manager_t *manager)
     }
 
     if ((apply_gains(manager->bind.current_pi, &manager->active.current_gains) != CONFIG_OK) ||
-        (apply_gains(manager->bind.position_pi, &manager->active.position_gains) != CONFIG_OK) ||
-        (apply_gains(manager->bind.speed_pi, &manager->active.speed_gains) != CONFIG_OK))
+        (apply_gains(manager->bind.stiffness_gain, &manager->active.stiffness_gains) != CONFIG_OK) ||
+        (apply_gains(manager->bind.damping_gain, &manager->active.damping_gains) != CONFIG_OK))
     {
         return CONFIG_ERR_RANGE;
     }
 
     if ((manager->bind.supervisor != NULL) &&
-        !SUPERVISOR_CONTROLLER_SET_LIMITS(manager->bind.supervisor, &manager->active.limits))
+        (!SUPERVISOR_CONTROLLER_SET_LIMITS(manager->bind.supervisor, &manager->active.limits) ||
+         !SUPERVISOR_CONTROLLER_SET_ZERO_ANGLE(manager->bind.supervisor,
+                                               manager->active.zero_angle_mdeg)))
     {
         return drive_active(manager) ? CONFIG_ERR_DRIVE_ACTIVE : CONFIG_ERR_RANGE;
     }
 
+    apply_zero_setpoint(manager);
     return CONFIG_OK;
 }
 
@@ -189,14 +213,14 @@ config_status_t CONFIG_MANAGER_BIND_CALIBRATION(config_manager_t *manager,
 
 void CONFIG_MANAGER_BIND_CONTROLLERS(config_manager_t *manager,
                                      pi_ctrl_t *current_pi,
-                                     pi_ctrl_t *position_pi,
-                                     pi_ctrl_t *speed_pi)
+                                     pi_ctrl_t *stiffness_gain,
+                                     pi_ctrl_t *damping_gain)
 {
     if (manager != NULL)
     {
         manager->bind.current_pi = current_pi;
-        manager->bind.position_pi = position_pi;
-        manager->bind.speed_pi = speed_pi;
+        manager->bind.stiffness_gain = stiffness_gain;
+        manager->bind.damping_gain = damping_gain;
     }
 }
 
@@ -206,6 +230,15 @@ void CONFIG_MANAGER_BIND_SUPERVISOR(config_manager_t *manager,
     if (manager != NULL)
     {
         manager->bind.supervisor = supervisor;
+    }
+}
+
+void CONFIG_MANAGER_BIND_ZERO_SETPOINT(config_manager_t *manager,
+                                       motion_controller_t *motion)
+{
+    if (manager != NULL)
+    {
+        manager->bind.motion = motion;
     }
 }
 
@@ -290,10 +323,12 @@ config_status_t CONFIG_RESET_TO_DEFAULTS(config_manager_t *manager)
     return CONFIG_OK;
 }
 
+/* kp_max_q16 > 0: Motion-Gains (RUNTIME_CONFIG_VALIDATE_MOTION_GAINS). */
 static config_status_t set_gains(config_manager_t *manager,
                                  runtime_pi_gains_t *slot,
                                  pi_ctrl_t *pi,
-                                 int32_t kp_q16, int32_t ki_q16)
+                                 int32_t kp_q16, int32_t ki_q16,
+                                 int32_t kp_max_q16)
 {
     runtime_pi_gains_t gains;
     config_status_t status;
@@ -305,7 +340,8 @@ static config_status_t set_gains(config_manager_t *manager,
 
     gains.kp_q16 = kp_q16;
     gains.ki_q16 = ki_q16;
-    if (!RUNTIME_CONFIG_VALIDATE_GAINS(&gains))
+    if ((kp_max_q16 > 0) ? !RUNTIME_CONFIG_VALIDATE_MOTION_GAINS(&gains, kp_max_q16)
+                         : !RUNTIME_CONFIG_VALIDATE_GAINS(&gains))
     {
         return CONFIG_ERR_RANGE;
     }
@@ -329,23 +365,25 @@ config_status_t CONFIG_SET_CURRENT_GAINS(config_manager_t *manager,
 {
     return (manager == NULL) ? CONFIG_ERR_PARAM
                              : set_gains(manager, &manager->active.current_gains,
-                                         manager->bind.current_pi, kp_q16, ki_q16);
+                                         manager->bind.current_pi, kp_q16, ki_q16, 0);
 }
 
-config_status_t CONFIG_SET_POSITION_GAINS(config_manager_t *manager,
+config_status_t CONFIG_SET_STIFFNESS_GAINS(config_manager_t *manager,
                                           int32_t kp_q16, int32_t ki_q16)
 {
     return (manager == NULL) ? CONFIG_ERR_PARAM
-                             : set_gains(manager, &manager->active.position_gains,
-                                         manager->bind.position_pi, kp_q16, ki_q16);
+                             : set_gains(manager, &manager->active.stiffness_gains,
+                                         manager->bind.stiffness_gain, kp_q16, ki_q16,
+                                         MOTION_KP_I_MAX_Q16);
 }
 
-config_status_t CONFIG_SET_SPEED_GAINS(config_manager_t *manager,
+config_status_t CONFIG_SET_DAMPING_GAINS(config_manager_t *manager,
                                        int32_t kp_q16, int32_t ki_q16)
 {
     return (manager == NULL) ? CONFIG_ERR_PARAM
-                             : set_gains(manager, &manager->active.speed_gains,
-                                         manager->bind.speed_pi, kp_q16, ki_q16);
+                             : set_gains(manager, &manager->active.damping_gains,
+                                         manager->bind.damping_gain, kp_q16, ki_q16,
+                                         MOTION_KD_MAX_Q16);
 }
 
 config_status_t CONFIG_SET_CALIBRATION(config_manager_t *manager,
@@ -392,7 +430,8 @@ config_status_t CONFIG_SET_SAFETY_LIMITS(config_manager_t *manager,
     {
         return CONFIG_ERR_DRIVE_ACTIVE;
     }
-    if (!RUNTIME_CONFIG_VALIDATE_LIMITS(limits))
+    if (!RUNTIME_CONFIG_VALIDATE_LIMITS(limits) ||
+        !RUNTIME_CONFIG_VALIDATE_ZERO_ANGLE(manager->active.zero_angle_mdeg, limits))
     {
         return CONFIG_ERR_RANGE;
     }
@@ -409,6 +448,42 @@ config_status_t CONFIG_SET_SAFETY_LIMITS(config_manager_t *manager,
         manager->dirty = true;
     }
     return CONFIG_OK;
+}
+
+config_status_t CONFIG_SET_ZERO_ANGLE(config_manager_t *manager, int32_t zero_angle_mdeg)
+{
+    if ((manager == NULL) || !manager->initialized)
+    {
+        return CONFIG_ERR_PARAM;
+    }
+    if (drive_active(manager))
+    {
+        return CONFIG_ERR_DRIVE_ACTIVE;
+    }
+    if (!RUNTIME_CONFIG_VALIDATE_ZERO_ANGLE(zero_angle_mdeg, &manager->active.limits))
+    {
+        return CONFIG_ERR_RANGE;
+    }
+
+    if ((manager->bind.supervisor != NULL) &&
+        !SUPERVISOR_CONTROLLER_SET_ZERO_ANGLE(manager->bind.supervisor, zero_angle_mdeg))
+    {
+        return drive_active(manager) ? CONFIG_ERR_DRIVE_ACTIVE : CONFIG_ERR_RANGE;
+    }
+
+    if (manager->active.zero_angle_mdeg != zero_angle_mdeg)
+    {
+        manager->active.zero_angle_mdeg = zero_angle_mdeg;
+        manager->dirty = true;
+    }
+    apply_zero_setpoint(manager);
+    return CONFIG_OK;
+}
+
+int32_t CONFIG_GET_ZERO_ANGLE(const config_manager_t *manager)
+{
+    return ((manager == NULL) || !manager->initialized) ? CAL_ZERO_ANGLE_MDEG
+                                                        : manager->active.zero_angle_mdeg;
 }
 
 config_status_t CONFIG_GET(const config_manager_t *manager, runtime_config_t *out)

@@ -4,18 +4,29 @@
  * Zentrale Parameter der Sensor-Filterkette (Details und Herleitung in
  * docs/sensor-filter-chain.md).
  *
- *   10 kHz ADC --(ISR-Akkumulator, Blockmittel 10 ms = Dezimierung)--> 100 Hz
+ *   10 kHz ADC --(ISR-Akkumulator, Block 1 ms)--> Regelpfad MOTION_FS_HZ (1 kHz):
+ *     nur Blockmittel -> Kalibrierung -> Rohwinkel (Messgroesse des Beobachters),
+ *     KEINE Filterung (kein IIR-Verzug im Regelkreis).
+ *   Regelpfad --(MONITOR_DECIMATION Bloecke = 10 ms)--> Monitorpfad MONITOR_FS_HZ (100 Hz):
  *     Winkel:        IIR 2. Ordnung, Butterworth 12 Hz (auf dem x8-Rohwert)
  *     Geschwindigkeit: LS-Steigung ueber SPAN+1 Samples + PT1 (fc = 10 Hz)
- *   PT1000 / VBUS:   Blockmittel (keine weitere Filterung)
+ *     PT1000 / VBUS: Blockmittel (keine weitere Filterung)
+ *   Der Monitorpfad speist Anzeige, Supervisor und Telemetrie. Rauschen und
+ *   Verzug von angle_mdeg / angle_velocity_mdps bleiben damit wie bei 100 Hz;
+ *   die Supervisor-Schwellen gelten unveraendert.
  */
 #ifndef SENSOR_FILTER_CONFIG_H_
 #define SENSOR_FILTER_CONFIG_H_
 
 #include "common/filter.h"
+#include "controllers/motion_timing_config.h"
 
-/* Abtastrate der Stufe 2 (Motion-Samples). */
-#define SENSOR_FILTER_FS_HZ            100U
+/* Abtastrate des Monitorpfads. Alle Koeffizienten unten gelten fuer 100 Hz. */
+#define SENSOR_FILTER_FS_HZ            MONITOR_FS_HZ
+
+#if SENSOR_FILTER_FS_HZ != 100U
+#error "sensor_filter_config.h coefficients are designed for a 100 Hz monitor path"
+#endif
 
 /*
  * Winkel-IIR (Q14), fs = 100 Hz: Butterworth 2. Ordnung, fc = 12 Hz
@@ -49,6 +60,18 @@
  * Zeitkonstante ~ 16 ms. alpha = 16384 schaltet den PT1 ab.
  */
 #define SENSOR_FILTER_VEL_PT1_ALPHA_Q14 7643
+
+/*
+ * Gewicht auf der Tauchspule: gleitender Mittelwert (Moving Average) ueber
+ * N Monitor-Samples. 200 Samples bei 100 Hz = 2 s Fenster (Verzug ~1 s).
+ * Groesser = ruhiger, aber traeger. Max. SENSOR_FILTER_WEIGHT_MA_LEN_MAX.
+ */
+#define SENSOR_FILTER_WEIGHT_MA_LEN      200U
+#define SENSOR_FILTER_WEIGHT_MA_LEN_MAX  512U
+
+#if (SENSOR_FILTER_WEIGHT_MA_LEN < 1U) || (SENSOR_FILTER_WEIGHT_MA_LEN > SENSOR_FILTER_WEIGHT_MA_LEN_MAX)
+#error "SENSOR_FILTER_WEIGHT_MA_LEN out of range"
+#endif
 
 #if (SENSOR_FILTER_VEL_SPAN < 1U) || (SENSOR_FILTER_VEL_SPAN > SENSOR_FILTER_VEL_SPAN_MAX)
 #error "SENSOR_FILTER_VEL_SPAN out of range"

@@ -32,7 +32,7 @@ extern "C" {
 #define COMM_FRAME_MAGIC_0       0xA5U
 #define COMM_FRAME_MAGIC_1       0x5AU
 #define COMM_FRAME_VERSION       1U
-#define COMM_FRAME_MAX_PAYLOAD   160U
+#define COMM_FRAME_MAX_PAYLOAD   208U  /* 1-kHz-Telemetrie: 37 Spalten (vorher 192) */
 #define COMM_FRAME_HEADER_SIZE   9U
 #define COMM_FRAME_CRC_SIZE      2U
 #define COMM_FRAME_OVERHEAD      (COMM_FRAME_HEADER_SIZE + COMM_FRAME_CRC_SIZE)

@@ -4,6 +4,8 @@
  * Host-Tests fuer die Sensor-Filterkette:
  *   - ADC-Akkumulator (adc_accumulator.c): keine verlorenen/doppelten Samples,
  *     auch ueber den Ueberlauf von Sequenzzaehler und DWT-Zeitstempel.
+ *   - Zaehlerbetrieb (C1): Bloecke genau block_size Samples, "Block fertig"
+ *     aus der ISR, uebersprungene Bloecke, Dezimierung 10:1 fuer den Monitorpfad.
  *   - Dezimierung: 2-kHz-Stoerung wird am Winkel stark gedaempft.
  *   - Geschwindigkeit: Rampe -> konstante Geschwindigkeit, LSB-Rauschen klein.
  *   - Vorladen: kein Sprung beim ersten Sample.
@@ -54,7 +56,7 @@ static void push_one(adc_accumulator_t *acc, uint16_t a, uint32_t ts)
     s[1] = 1000U;                    /* PT1000 */
     s[2] = a;                        /* ANALOG_A */
     s[3] = (uint16_t)(4095U - a);    /* ANALOG_B */
-    ADC_ACC_PUSH(acc, s, ts);
+    (void)ADC_ACC_PUSH(acc, s, ts);
 }
 
 /* ------------------------------------------------------------------ */
@@ -72,7 +74,7 @@ static void test_accumulator_no_loss_over_wrap(void)
     uint32_t prev_ts = ts;
     uint32_t i;
 
-    ADC_ACC_INIT(&acc, prev_seq);
+    ADC_ACC_INIT(&acc, prev_seq, 0U);
     assert(!ADC_ACC_TAKE(&acc, &block));   /* leer -> nichts abzuholen */
 
     for (i = 0U; i < 5000U; i++)
@@ -114,6 +116,72 @@ static void test_accumulator_no_loss_over_wrap(void)
     printf("accumulator: %lu samples, no loss/duplicate across wrap\n", (unsigned long)pushed);
 }
 
+/* Zaehlerbetrieb: ADC_ACC_PUSH meldet "Block fertig" nach genau block_size
+ * Samples; TAKE_COMPLETED liefert den letzten fertigen Block und zaehlt
+ * uebersprungene Bloecke. Dezimierung 10:1 (Monitorpfad) ohne Verlust. */
+static void test_accumulator_block_mode(void)
+{
+    adc_accumulator_t acc;
+    adc_acc_block_t block;
+    adc_acc_block_t monitor;
+    uint32_t last_taken = 0U;
+    uint32_t skipped = 0U;
+    uint32_t ts = 0xFFFFF000U;
+    uint32_t i;
+    uint32_t done = 0U;
+    uint32_t total = 0U;
+    uint32_t blocks = 0U;
+
+    ADC_ACC_INIT(&acc, 0xFFFFFFF0U, 10U);
+    assert(!ADC_ACC_TAKE_COMPLETED(&acc, &block, &last_taken, &skipped));
+    assert(!ADC_ACC_TAKE(&acc, &block));          /* nur im Zeitbetrieb */
+    ADC_ACC_CLEAR_BLOCK(&monitor);
+
+    for (i = 1U; i <= 1000U; i++)
+    {
+        uint16_t s[ADC_ACC_CHANNELS] = { 1U, 2U, (uint16_t)(i & 0x0FFFU), 4U };
+        const bool fertig = ADC_ACC_PUSH(&acc, s, ts);
+
+        ts += CYCLES_PER_SAMP;
+        assert(fertig == ((i % 10U) == 0U));
+        if (fertig)
+        {
+            done++;
+            assert(ADC_ACC_TAKE_COMPLETED(&acc, &block, &last_taken, &skipped));
+            assert(skipped == 0U);
+            assert(block.count == 10U);
+            assert(block.sum[0] == 10U);
+            assert(block.last_sequence == 0xFFFFFFF0U + i);
+            total += block.count;
+            ADC_ACC_ADD_BLOCK(&monitor, &block);
+            if (++blocks == 10U)
+            {
+                assert(monitor.count == 100U);
+                assert(monitor.sum[1] == 200U);
+                ADC_ACC_CLEAR_BLOCK(&monitor);
+                blocks = 0U;
+            }
+        }
+    }
+    assert(done == 100U);
+    assert(total == 1000U);
+    assert(acc.blocks_completed == 100U);
+
+    /* Leser zu langsam: 3 Bloecke fertig, nur der letzte wird geliefert. */
+    for (i = 0U; i < 30U; i++)
+    {
+        uint16_t s[ADC_ACC_CHANNELS] = { 7U, 7U, 7U, 7U };
+        (void)ADC_ACC_PUSH(&acc, s, ts);
+        ts += CYCLES_PER_SAMP;
+    }
+    assert(ADC_ACC_TAKE_COMPLETED(&acc, &block, &last_taken, &skipped));
+    assert(skipped == 2U);
+    assert(block.count == 10U);
+    assert(block.sum[2] == 70U);
+    assert(!ADC_ACC_TAKE_COMPLETED(&acc, &block, &last_taken, &skipped));
+    puts("accumulator block mode: 100 blocks, skip detection ok");
+}
+
 static void test_missed_detection(void)
 {
     adc_accumulator_t acc;
@@ -122,7 +190,7 @@ static void test_missed_detection(void)
     const uint32_t prev_ts = ts;
     uint32_t i;
 
-    ADC_ACC_INIT(&acc, 0U);
+    ADC_ACC_INIT(&acc, 0U, 0U);
     for (i = 0U; i < BLOCK_SAMPLES; i++)
     {
         ts += (uint32_t)((int32_t)CYCLES_PER_SAMP + ((int32_t)(rng() % 2001U) - 1000) / 10); /* Jitter */
@@ -196,7 +264,7 @@ static run_result_t run_chain(signal_fn_t sig, uint32_t blocks, uint32_t settle_
     r.first_angle = 0;
     r.first_vel = 0;
 
-    ADC_ACC_INIT(&acc, 0U);
+    ADC_ACC_INIT(&acc, 0U, 0U);
     MOTOR_SENSORS_INIT(&ms, ANGLE_SENSOR_ANALOG, 2000);
 
     for (k = 0U; k < blocks; k++)
@@ -217,7 +285,7 @@ static run_result_t run_chain(signal_fn_t sig, uint32_t blocks, uint32_t settle_
         assert(ADC_ACC_TAKE(&acc, &block));
         assert(block.count == BLOCK_SAMPLES);
         MOTOR_SENSORS_UPDATE_ANGLE_X8(&ms, ADC_ACC_MEAN_X8(&block, 2U),
-                                      ADC_ACC_MEAN_X8(&block, 3U), 10U);
+                                      ADC_ACC_MEAN_X8(&block, 3U), 10000U);
 
         if (k == 0U)
         {
@@ -362,13 +430,13 @@ static void test_zero_set_no_velocity_spike(void)
     MOTOR_SENSORS_INIT(&ms, ANGLE_SENSOR_ANALOG, 2000);
     for (k = 0; k < 20; k++)
     {
-        MOTOR_SENSORS_UPDATE_ANGLE(&ms, 3000U, 0U, 10U);
+        MOTOR_SENSORS_UPDATE_ANGLE(&ms, 3000U, 0U, 10000U);
     }
     MOTOR_SENSORS_SET_ANGLE_ZERO(&ms);
     assert(MOTOR_SENSORS_GET_ANGLE(&ms) == 0);
     for (k = 0; k < 5; k++)
     {
-        MOTOR_SENSORS_UPDATE_ANGLE(&ms, 3000U, 0U, 10U);
+        MOTOR_SENSORS_UPDATE_ANGLE(&ms, 3000U, 0U, 10000U);
         assert(iabs32(MOTOR_SENSORS_GET_ANGLE(&ms)) <= 1);
         assert(MOTOR_SENSORS_GET_ANGLE_VELOCITY(&ms) == 0);
     }
@@ -378,6 +446,7 @@ int main(void)
 {
     test_angle_filter_coefficients();
     test_accumulator_no_loss_over_wrap();
+    test_accumulator_block_mode();
     test_missed_detection();
     test_mean_rounding();
     test_decimation_rejects_2khz();

@@ -6,7 +6,11 @@ Kanal: serieller Port (UART-Build) oder CAN ueber python-can (CAN-Build).
 Beispiele:
     python comm_config.py --port COM5 get
     python comm_config.py --port COM5 gains current 52428 1310
+    python comm_config.py --port COM5 motion stiffness 0.3216     (Kp_i in mA/mdeg)
+    python comm_config.py --port COM5 motion damping 0.01068      (Kd in mA/mdps)
     python comm_config.py --port COM5 limit max_abs_current_mA 4000
+    python comm_config.py --port COM5 zero 46000                  (Nullpunkt in mdeg)
+    python comm_config.py --port COM5 limit min_angle_mdeg -4000  (relativ zum Nullpunkt)
     python comm_config.py --port COM5 cal current 4096 -12
     python comm_config.py --port COM5 save
     python comm_config.py --can pcan:PCAN_USBBUS1 get
@@ -28,6 +32,7 @@ OP_SET_GAINS = 0x10
 OP_SET_CALIBRATION = 0x11
 OP_SET_LIMIT = 0x12
 OP_SET_STREAMING = 0x13
+OP_SET_ZERO_ANGLE = 0x14
 OP_SAVE = 0x20
 OP_RESET_DEFAULTS = 0x21
 OP_ACCEPT_DEFAULTS = 0x22
@@ -39,14 +44,20 @@ STATUS = {
     0x80: "UNKNOWN_OP", 0x81: "BAD_LENGTH", 0x82: "NO_MANAGER",
 }
 
-LOOPS = {"current": 0, "position": 1, "speed": 2}
+# Formatversion 2 (CONFIG_STORE_FORMAT_VERSION): Schleife 1/2 sind die Gains des
+# Motion-Controllers i = ... + Kp_i (r - theta^p) - Kd (omega^p - v_ff), nur kp
+# wird verwendet (ki muss 0 sein), Obergrenze 5x Auslegung (controller_gains_config.h).
+LOOPS = {"current": 0, "stiffness": 1, "damping": 2}
+MOTION_UNITS = {"stiffness": "Kp_i mA/mdeg", "damping": "Kd mA/mdps"}
 CALIBRATIONS = {"angle": 0, "sincos": 1, "pt1000": 2, "vbus": 3, "current": 4}
+# Formatversion 3: min/max_angle_mdeg relativ zum Nullpunkt (zero_angle_mdeg,
+# folgt nach den Grenzen), limit_stall_time_ms als u16.
 LIMITS = [
     ("max_abs_current_mA", "i"), ("max_mosfet_temp_mC", "i"),
     ("max_pt1000_temp_cdeg", "i"), ("min_vbus_mV", "i"), ("max_vbus_mV", "i"),
     ("min_angle_mdeg", "i"), ("max_angle_mdeg", "i"),
     ("max_abs_velocity_mdps", "i"), ("limit_current_mA", "i"),
-    ("limit_min_progress_mdeg", "i"), ("limit_stall_time_ms", "I"),
+    ("limit_min_progress_mdeg", "i"), ("limit_stall_time_ms", "H"),
     ("overcurrent_confirm_samples", "H"), ("motion_confirm_samples", "H"),
     ("angle_source", "B"), ("require_valid_flags", "B"),
 ]
@@ -111,11 +122,17 @@ def print_config(data):
     for name in LOOPS:
         kp, ki = struct.unpack_from("<ii", blob, offset)
         offset += 8
-        print(f"gains.{name:<9} kp_q16={kp:>9} ki_q16={ki}")
+        if name in MOTION_UNITS:
+            print(f"gains.{name:<9} kp_q16={kp:>9} ki_q16={ki}  "
+                  f"({MOTION_UNITS[name]} = {kp / 65536.0:.6g})")
+        else:
+            print(f"gains.{name:<9} kp_q16={kp:>9} ki_q16={ki}")
     for name, fmt in LIMITS:
         (value,) = struct.unpack_from("<" + fmt, blob, offset)
         offset += struct.calcsize(fmt)
         print(f"limit.{name:<28} {value}")
+    (zero,) = struct.unpack_from("<i", blob, offset)
+    print(f"zero_angle_mdeg{'':<20} {zero}")
 
 
 def build_payload(args):
@@ -123,12 +140,18 @@ def build_payload(args):
         return bytes([OP_GET_ALL])
     if args.command == "gains":
         return struct.pack("<BBii", OP_SET_GAINS, LOOPS[args.loop], args.kp_q16, args.ki_q16)
+    if args.command == "motion":
+        kp_q16 = int(round(args.value * 65536.0))
+        print(f"{MOTION_UNITS[args.gain]} = {args.value:g} -> kp_q16 = {kp_q16}")
+        return struct.pack("<BBii", OP_SET_GAINS, LOOPS[args.gain], kp_q16, 0)
     if args.command == "cal":
         return struct.pack("<BBii", OP_SET_CALIBRATION, CALIBRATIONS[args.sensor],
                            args.slope_q12, args.offset)
     if args.command == "limit":
         names = [name for name, _ in LIMITS]
         return struct.pack("<BBi", OP_SET_LIMIT, names.index(args.name), args.value)
+    if args.command == "zero":
+        return struct.pack("<Bi", OP_SET_ZERO_ANGLE, args.value)
     if args.command == "stream":
         return bytes([OP_SET_STREAMING, 1 if args.state == "on" else 0])
     return bytes([{"save": OP_SAVE, "defaults": OP_RESET_DEFAULTS,
@@ -149,12 +172,19 @@ def main():
     p.add_argument("loop", choices=LOOPS)
     p.add_argument("kp_q16", type=int)
     p.add_argument("ki_q16", type=int)
+    p = sub.add_parser("motion", help="Motion-Gain in physikalischer Einheit setzen "
+                                      "(stiffness: Kp_i mA/mdeg, damping: Kd mA/mdps)")
+    p.add_argument("gain", choices=list(MOTION_UNITS))
+    p.add_argument("value", type=float)
     p = sub.add_parser("cal", help="Kalibrierung setzen")
     p.add_argument("sensor", choices=CALIBRATIONS)
     p.add_argument("slope_q12", type=int)
     p.add_argument("offset", type=int)
     p = sub.add_parser("limit", help="eine Supervisor-Grenze setzen")
     p.add_argument("name", choices=[name for name, _ in LIMITS])
+    p.add_argument("value", type=int)
+    p = sub.add_parser("zero", help="Nullpunkt (Sollwinkel) in mdeg setzen, "
+                                    "danach 'save'")
     p.add_argument("value", type=int)
     p = sub.add_parser("stream", help="zyklische Telemetrie ein/aus")
     p.add_argument("state", choices=["on", "off"])

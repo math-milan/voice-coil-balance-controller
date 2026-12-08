@@ -2,8 +2,10 @@
  * sysid.c
  *
  * Systemidentifikation im geschlossenen Kreis, siehe sysid.h.
- * Laeuft im Motion-Task (Vordergrund, 100 Hz); der Puffer wird mit dem
- * Sprungantwort-Recorder geteilt.
+ * SYSID_UPDATE laeuft im Motion-Interrupt (MOTION_FS_HZ), Start, Abbruch und
+ * Ausgabe im Vordergrund; der Puffer wird mit dem Sprungantwort-Recorder
+ * geteilt. SYSID_START setzt den Zustand zuletzt (HOLD), erst dann greift
+ * der Interrupt auf die Konfiguration zu.
  */
 
 #include "application/sysid.h"
@@ -13,8 +15,14 @@
 
 #include "application/step_response.h"
 #include "application/sysid_multisine_table.h"
+#include "controllers/controller_gains_config.h"
+#include "controllers/motion_timing_config.h"
 #include "common/error_handler.h"
 #include "comm/comm.h"
+
+#if SYSID_MULTISINE_FS_HZ != MOTION_FS_HZ
+#error "sysid_multisine_table.h was generated for another rate: tools/gen_multisine.py --fs"
+#endif
 
 #define SYSID_DUMP_LINE_CAPACITY 96U
 
@@ -110,10 +118,11 @@ bool SYSID_START(sysid_t *inst, const sysid_config_t *cfg, const sensor_data_t *
     inst->abort_reason = SYSID_ABORT_NONE;
     inst->count = 0U;
     inst->phase = 0U;
-    inst->hold_left = (cfg->hold_ms * SENSOR_CONTROLLER_MOTION_SAMPLE_RATE_HZ) / 1000U;
+    inst->hold_left = (cfg->hold_ms * MOTION_FS_HZ) / 1000U;
     inst->settle_left = SYSID_MULTISINE_PERIOD;
     inst->vbus_mV = sensors->vbus_mV;
     inst->mosfet_temperature_mC = sensors->mosfet_temperature_mC;
+    __asm__ volatile ("" ::: "memory");
     inst->state = SYSID_STATE_HOLD;
     return true;
 }
@@ -121,7 +130,6 @@ bool SYSID_START(sysid_t *inst, const sysid_config_t *cfg, const sensor_data_t *
 int32_t SYSID_UPDATE(sysid_t *inst,
                      const sensor_data_t *sensors,
                      int32_t controller_mA,
-                     int32_t raw_angle_mdeg,
                      bool at_setpoint)
 {
     int32_t r;
@@ -136,7 +144,7 @@ int32_t SYSID_UPDATE(sysid_t *inst,
     {
         if (!at_setpoint)
         {
-            inst->hold_left = (inst->cfg.hold_ms * SENSOR_CONTROLLER_MOTION_SAMPLE_RATE_HZ) / 1000U;
+            inst->hold_left = (inst->cfg.hold_ms * MOTION_FS_HZ) / 1000U;
             return controller_mA;
         }
         if (inst->hold_left > 0U)
@@ -148,7 +156,7 @@ int32_t SYSID_UPDATE(sysid_t *inst,
         inst->phase = 0U;
     }
 
-    deviation = sensors->angle_mdeg - inst->cfg.setpoint_mdeg;
+    deviation = sensors->angle_raw_mdeg - inst->cfg.setpoint_mdeg;
     if (abs_i32(deviation) > inst->cfg.max_deviation_mdeg)
     {
         SYSID_ABORT(inst, SYSID_ABORT_ANGLE);
@@ -175,9 +183,7 @@ int32_t SYSID_UPDATE(sysid_t *inst,
         dst->excitation_mA = clamp_i16(r);
         dst->command_mA = clamp_i16(controller_mA + r);
         dst->current_mA = clamp_i16(sensors->current_mA);
-        dst->angle_mdeg = clamp_i16(deviation);
-        dst->angle_raw_mdeg = clamp_i16(raw_angle_mdeg - inst->cfg.setpoint_mdeg);
-        dst->velocity_10mdps = clamp_i16(sensors->angle_velocity_mdps / 10);
+        dst->angle_raw_mdeg = clamp_i16(deviation);
         inst->count++;
         if (inst->count >= (inst->cfg.periods * SYSID_MULTISINE_PERIOD))
         {
@@ -241,8 +247,8 @@ bool SYSID_DUMP_UPDATE(sysid_t *inst)
         case 0U: length = snprintf(line, sizeof(line), "#SYSID_BEGIN\r\n#type=SYSID\r\n"); break;
         case 1U: length = snprintf(line, sizeof(line), "#status=%s\r\n", abort_reason_name(inst->abort_reason)); break;
         case 2U:
-            length = snprintf(line, sizeof(line), "#fs_hz=%lu\r\n#period=%lu\r\n#periods=%lu\r\n",
-                              (unsigned long)SENSOR_CONTROLLER_MOTION_SAMPLE_RATE_HZ,
+            length = snprintf(line, sizeof(line), "#fs_hz=%lu\r\n#obs_fs_hz=%lu\r\n#period=%lu\r\n#periods=%lu\r\n",
+                              (unsigned long)MOTION_FS_HZ, (unsigned long)MOTION_OBS_FS_HZ,
                               (unsigned long)SYSID_MULTISINE_PERIOD, (unsigned long)c->periods);
             break;
         case 3U:
@@ -250,12 +256,12 @@ bool SYSID_DUMP_UPDATE(sysid_t *inst)
                               (long)c->setpoint_mdeg, (long)c->amplitude_mA, (unsigned long)c->hold_ms);
             break;
         case 4U:
-            length = snprintf(line, sizeof(line), "#position_kp_q16=%ld\r\n#position_ki_q16=%ld\r\n",
-                              (long)inst->position_kp_q16, (long)inst->position_ki_q16);
+            length = snprintf(line, sizeof(line), "#kp_i_q16=%ld\r\n#kd_q16=%ld\r\n",
+                              (long)inst->stiffness_kp_q16, (long)inst->damping_kp_q16);
             break;
         case 5U:
-            length = snprintf(line, sizeof(line), "#speed_kp_q16=%ld\r\n#speed_ki_q16=%ld\r\n#feedforward_mA=%ld\r\n",
-                              (long)inst->speed_kp_q16, (long)inst->speed_ki_q16, (long)inst->feedforward_mA);
+            length = snprintf(line, sizeof(line), "#feedforward_mA=%ld\r\n#obs_delay_samples=%d\r\n",
+                              (long)inst->feedforward_mA, (int)MOTION_OBS_DELAY_SAMPLES);
             break;
         case 6U:
             length = snprintf(line, sizeof(line), "#vbus_mV=%ld\r\n#mosfet_temperature_mC=%ld\r\n",
@@ -263,16 +269,16 @@ bool SYSID_DUMP_UPDATE(sysid_t *inst)
             break;
         case 7U:
             length = snprintf(line, sizeof(line),
-                              "index,r_mA,i_cmd_mA,i_meas_mA,angle_mdeg,angle_raw_mdeg,velocity_mdps\r\n");
+                              "index,r_mA,i_cmd_mA,i_meas_mA,angle_raw_mdeg\r\n");
             break;
         case 8U:
             if (inst->dump_index < inst->count)
             {
                 const sysid_sample_t *s = &inst->buffer[inst->dump_index];
-                length = snprintf(line, sizeof(line), "%lu,%d,%d,%d,%d,%d,%ld\r\n",
+                length = snprintf(line, sizeof(line), "%lu,%d,%d,%d,%d\r\n",
                                   (unsigned long)inst->dump_index, (int)s->excitation_mA,
-                                  (int)s->command_mA, (int)s->current_mA, (int)s->angle_mdeg,
-                                  (int)s->angle_raw_mdeg, (long)s->velocity_10mdps * 10L);
+                                  (int)s->command_mA, (int)s->current_mA,
+                                  (int)s->angle_raw_mdeg);
             }
             else
             {

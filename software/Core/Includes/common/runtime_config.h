@@ -61,6 +61,8 @@ typedef struct
     int32_t  max_pt1000_temp_cdeg;
     int32_t  min_vbus_mV;
     int32_t  max_vbus_mV;
+    /* Relativ zum Nullpunkt (runtime_config_t.zero_angle_mdeg), ab Format 3.
+     * min_angle_mdeg < 0 < max_angle_mdeg. */
     int32_t  min_angle_mdeg;
     int32_t  max_angle_mdeg;
     int32_t  max_abs_velocity_mdps;
@@ -77,9 +79,13 @@ typedef struct
 {
     runtime_calibration_t calibration[CAL_TYPE_COUNT];
     runtime_pi_gains_t    current_gains;
-    runtime_pi_gains_t    position_gains;
-    runtime_pi_gains_t    speed_gains;
+    runtime_pi_gains_t    stiffness_gains;  /* kp = Kp_i [mA/mdeg] Q16, ki unbenutzt (ab Format 2) */
+    runtime_pi_gains_t    damping_gains;    /* kp = Kd [mA/mdps] Q16, ki unbenutzt (ab Format 2) */
     safety_limits_t       limits;
+    /* Nullpunkt der Wippe (Sollwinkel) im kalibrierten Winkel [mdeg], vom
+     * Anwender eingestellt (application/zero_point_setup.h), ab Format 3.
+     * Bezug der Winkelgrenzen in limits und Positionssollwert der Regelung. */
+    int32_t               zero_angle_mdeg;
 } runtime_config_t;
 
 /* ---- Wertebereiche ---- */
@@ -97,15 +103,31 @@ typedef struct
 #define RUNTIME_CONFIG_MAX_CONFIRM_SAMPLES   (1000U)
 
 /* ---- Serialisierung ----
- * Payload: 5 * 8 (Kal.) + 3 * 8 (Gains) + 11 * 4 + 2 * 2 + 2 (Grenzen). */
-#define RUNTIME_CONFIG_SERIALIZED_SIZE  (40U + 24U + 44U + 4U + 2U)
+ * Payload: 5 * 8 (Kal.) + 3 * 8 (Gains) + 10 * 4 + 3 * 2 + 2 (Grenzen)
+ * + 4 (Nullpunkt). limit_stall_time_ms wird ab Format 3 als u16 abgelegt
+ * (max. RUNTIME_CONFIG_MAX_STALL_TIME_MS), damit der Nullpunkt noch in einen
+ * 128-Byte-Slot des AT24C02 passt (config_store.h). */
+#define RUNTIME_CONFIG_SERIALIZED_SIZE  (40U + 24U + 40U + 6U + 2U + 4U)
+
+_Static_assert(RUNTIME_CONFIG_MAX_STALL_TIME_MS <= 0xFFFFUL,
+               "limit_stall_time_ms wird als u16 serialisiert");
 
 void RUNTIME_CONFIG_GET_DEFAULTS(runtime_config_t *cfg);
 void RUNTIME_CONFIG_GET_DEFAULT_LIMITS(safety_limits_t *limits);
 
+/* Nullpunkt: |zero| <= RUNTIME_CONFIG_MAX_ANGLE_ABS_MDEG, und das absolute
+ * Band [zero + min, zero + max] bleibt ebenfalls in diesem Bereich. */
+bool RUNTIME_CONFIG_VALIDATE_ZERO_ANGLE(int32_t zero_angle_mdeg,
+                                        const safety_limits_t *limits);
+
 bool RUNTIME_CONFIG_VALIDATE_CALIBRATION(calibration_type_t id,
                                          const runtime_calibration_t *cal);
 bool RUNTIME_CONFIG_VALIDATE_GAINS(const runtime_pi_gains_t *gains);
+
+/* Gains des Motion-Controllers (Kp_i, Kd): 0 < kp <= kp_max_q16 (5x Auslegung,
+ * MOTION_KP_I_MAX_Q16 / MOTION_KD_MAX_Q16), ki wird nicht verwendet und muss 0 sein.
+ * Ein Tippfehler ueber CAN loest so keinen Grenzzyklus aus. */
+bool RUNTIME_CONFIG_VALIDATE_MOTION_GAINS(const runtime_pi_gains_t *gains, int32_t kp_max_q16);
 bool RUNTIME_CONFIG_VALIDATE_LIMITS(const safety_limits_t *limits);
 
 /* Einzel- und Gruppenregeln fuer den gesamten Datensatz. */

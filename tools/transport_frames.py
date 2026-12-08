@@ -9,7 +9,7 @@ Rahmen (little endian):
     3  type           1 = Telemetrie, 2 = Status, 3 = Kommando, 4 = Text/Sprungantwort,
                       5 = Config-Request, 6 = Config-Response
     4  sequence u16
-    6  length   u16   Nutzlastlaenge (max. 160)
+    6  length   u16   Nutzlastlaenge (max. 208)
     8  reserved
     9  payload[length]
     .. crc16    u16   CRC-16/MODBUS ueber Header + Nutzlast
@@ -19,7 +19,7 @@ MAGIC = b"\xA5\x5A"
 PROTOCOL_VERSION = 1
 HEADER_SIZE = 9
 CRC_SIZE = 2
-MAX_PAYLOAD_SIZE = 160
+MAX_PAYLOAD_SIZE = 208   # wie COMM_FRAME_MAX_PAYLOAD (comm_frame.h)
 
 MSG_TELEMETRY = 0x01
 MSG_STATUS = 0x02

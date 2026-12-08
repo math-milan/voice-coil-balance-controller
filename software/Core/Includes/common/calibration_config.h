@@ -17,6 +17,12 @@
 #define CAL_ANGLE_SLOPE_Q12    360088
 #define CAL_ANGLE_OFFSET       0
 
+/* Nullpunkt der Wippe (Sollwinkel, "Mitte" der Tauchspule) in mdeg des
+ * kalibrierten Winkels. Nur Default: der vom Anwender eingestellte Wert steht
+ * im EEPROM (runtime_config_t.zero_angle_mdeg, application/zero_point_setup.h).
+ * Die Supervisor-Grenzen beziehen sich auf diesen Punkt (supervisor_config.h). */
+#define CAL_ZERO_ANGLE_MDEG    46000
+
 /* Sin/Cos-Signal: ADC-Spannung in mV, zentriert auf 1.65 V.
  * Uadc = Usensor * 0.6 + 150 mV; 0.5..4.5 V werden zu 0.45..2.85 V. */
 #define CAL_SINCOS_SLOPE_Q12   3301

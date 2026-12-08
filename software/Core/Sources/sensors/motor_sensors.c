@@ -73,15 +73,16 @@ static int32_t angle_from_raw_x8(const angle_sensor_t *a, int32_t raw_a_x8, int3
  * SPAN = 4, -45 % bei SPAN = 8 (Savitzky-Golay-Ableitung 1. Ordnung). Die
  * Zeitstempel werden aus den echten dt aufsummiert, ungleichmaessige
  * Abtastung wird also korrekt gewichtet. Rampen werden exakt (ohne
- * Steigungsfehler) differenziert.
+ * Steigungsfehler) differenziert. Zeitbasis in us (C1): bei 1-kHz-Takten
+ * waere eine ms-Aufloesung zu grob.
  */
-static void velocity_update(angle_sensor_t *a, int32_t raw_angle_mdeg, uint32_t dt_ms)
+static void velocity_update(angle_sensor_t *a, int32_t raw_angle_mdeg, uint32_t dt_us)
 {
     const uint8_t n = (uint8_t)(SENSOR_FILTER_VEL_SPAN_MAX + 1U);
     uint8_t idx = (uint8_t)((a->vel_hist_idx + 1U) % n);
     uint8_t span;
     uint8_t i;
-    int64_t t = 0;          /* Zeit relativ zum neuesten Sample [ms], <= 0 */
+    int64_t t = 0;          /* Zeit relativ zum neuesten Sample [us], <= 0 */
     int64_t sum_t = 0;
     int64_t sum_y = 0;
     int64_t sum_tt = 0;
@@ -93,7 +94,7 @@ static void velocity_update(angle_sensor_t *a, int32_t raw_angle_mdeg, uint32_t 
     int64_t step;
 
     a->vel_hist_mdeg[idx]  = raw_angle_mdeg;
-    a->vel_hist_dt_ms[idx] = dt_ms;
+    a->vel_hist_dt_us[idx] = dt_us;
     a->vel_hist_idx        = idx;
     if (a->vel_hist_fill < SENSOR_FILTER_VEL_SPAN)
     {
@@ -112,7 +113,7 @@ static void velocity_update(angle_sensor_t *a, int32_t raw_angle_mdeg, uint32_t 
         sum_y  += y;
         sum_tt += t * t;
         sum_ty += t * y;
-        t -= (int64_t)a->vel_hist_dt_ms[k];
+        t -= (int64_t)a->vel_hist_dt_us[k];
     }
 
     den = (pts * sum_tt) - (sum_t * sum_t);
@@ -120,8 +121,8 @@ static void velocity_update(angle_sensor_t *a, int32_t raw_angle_mdeg, uint32_t 
     {
         return;
     }
-    num = (pts * sum_ty) - (sum_t * sum_y);   /* Steigung = num/den [mdeg/ms] */
-    num *= 1000;                               /* -> mdeg/s */
+    num = (pts * sum_ty) - (sum_t * sum_y);   /* Steigung = num/den [mdeg/us] */
+    num *= 1000000;                            /* -> mdeg/s; |num| < 2^63 bei SPAN <= 8, dt <= 10 ms */
     num += (num >= 0) ? (den / 2) : -(den / 2);
     v_raw = (int32_t)(num / den);
 
@@ -176,15 +177,24 @@ void MOTOR_SENSORS_INIT(motor_sensors_t *inst,
 void MOTOR_SENSORS_UPDATE_ANGLE(motor_sensors_t *inst,
                                 uint16_t adc_a,
                                 uint16_t adc_b,
-                                uint32_t dt_ms)
+                                uint32_t dt_us)
 {
-    MOTOR_SENSORS_UPDATE_ANGLE_X8(inst, (int32_t)adc_a * 8, (int32_t)adc_b * 8, dt_ms);
+    MOTOR_SENSORS_UPDATE_ANGLE_X8(inst, (int32_t)adc_a * 8, (int32_t)adc_b * 8, dt_us);
+}
+
+int32_t MOTOR_SENSORS_RAW_ANGLE_X8(const motor_sensors_t *inst,
+                                   int32_t adc_a_x8,
+                                   int32_t adc_b_x8)
+{
+    const angle_sensor_t *a = &inst->angle;
+
+    return angle_from_raw_x8(a, adc_a_x8, adc_b_x8) - a->zero_offset_mdeg;
 }
 
 void MOTOR_SENSORS_UPDATE_ANGLE_X8(motor_sensors_t *inst,
                                    int32_t adc_a_x8,
                                    int32_t adc_b_x8,
-                                   uint32_t dt_ms)
+                                   uint32_t dt_us)
 {
     angle_sensor_t *a = &inst->angle;
     const int32_t raw_angle = angle_from_raw_x8(a, adc_a_x8, adc_b_x8);
@@ -200,7 +210,7 @@ void MOTOR_SENSORS_UPDATE_ANGLE_X8(motor_sensors_t *inst,
         for (i = 0U; i <= SENSOR_FILTER_VEL_SPAN_MAX; i++)
         {
             a->vel_hist_mdeg[i]  = raw_angle;
-            a->vel_hist_dt_ms[i] = 0U;
+            a->vel_hist_dt_us[i] = 0U;
         }
         a->vel_hist_idx  = 0U;
         a->vel_hist_fill = 0U;
@@ -212,14 +222,14 @@ void MOTOR_SENSORS_UPDATE_ANGLE_X8(motor_sensors_t *inst,
     a->angle_mdeg = angle_from_raw_x8(a, filt_a, filt_b) - a->zero_offset_mdeg;
     a->valid = true;
 
-    if ((!a->started) || (dt_ms == 0U))
+    if ((!a->started) || (dt_us == 0U))
     {
         a->started         = true;
         a->last_angle_mdeg = raw_angle;
         return;
     }
 
-    velocity_update(a, raw_angle, dt_ms);
+    velocity_update(a, raw_angle, dt_us);
     a->last_angle_mdeg = raw_angle;
 }
 

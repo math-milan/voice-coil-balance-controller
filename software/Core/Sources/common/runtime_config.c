@@ -29,8 +29,8 @@ void RUNTIME_CONFIG_GET_DEFAULT_LIMITS(safety_limits_t *limits)
     limits->max_pt1000_temp_cdeg        = SUPERVISOR_MAX_PT1000_TEMP_CDEG;
     limits->min_vbus_mV                 = SUPERVISOR_MIN_VBUS_MV;
     limits->max_vbus_mV                 = SUPERVISOR_MAX_VBUS_MV;
-    limits->min_angle_mdeg              = SUPERVISOR_MIN_ANGLE_MDEG;
-    limits->max_angle_mdeg              = SUPERVISOR_MAX_ANGLE_MDEG;
+    limits->min_angle_mdeg              = SUPERVISOR_MIN_ANGLE_REL_MDEG;
+    limits->max_angle_mdeg              = SUPERVISOR_MAX_ANGLE_REL_MDEG;
     limits->max_abs_velocity_mdps       = SUPERVISOR_MAX_ABS_VELOCITY_MDPS;
     limits->limit_current_mA            = SUPERVISOR_LIMIT_CURRENT_MA;
     limits->limit_min_progress_mdeg     = SUPERVISOR_LIMIT_MIN_PROGRESS_MDEG;
@@ -66,12 +66,13 @@ void RUNTIME_CONFIG_GET_DEFAULTS(runtime_config_t *cfg)
 
     cfg->current_gains.kp_q16  = CURRENT_PI_KP_Q16;
     cfg->current_gains.ki_q16  = CURRENT_PI_KI_Q16;
-    cfg->position_gains.kp_q16 = POSITION_PI_KP_Q16;
-    cfg->position_gains.ki_q16 = POSITION_PI_KI_Q16;
-    cfg->speed_gains.kp_q16    = SPEED_PI_KP_Q16;
-    cfg->speed_gains.ki_q16    = SPEED_PI_KI_Q16;
+    cfg->stiffness_gains.kp_q16 = MOTION_KP_I_Q16;
+    cfg->stiffness_gains.ki_q16 = MOTION_KI_UNUSED_Q16;
+    cfg->damping_gains.kp_q16   = MOTION_KD_Q16;
+    cfg->damping_gains.ki_q16   = MOTION_KI_UNUSED_Q16;
 
     RUNTIME_CONFIG_GET_DEFAULT_LIMITS(&cfg->limits);
+    cfg->zero_angle_mdeg = CAL_ZERO_ANGLE_MDEG;
 }
 
 /* ------------------------------------------------------------------ */
@@ -106,6 +107,13 @@ bool RUNTIME_CONFIG_VALIDATE_GAINS(const runtime_pi_gains_t *gains)
            in_range(gains->kp_q16, 0, RUNTIME_CONFIG_GAIN_MAX_Q16) &&
            in_range(gains->ki_q16, 0, RUNTIME_CONFIG_GAIN_MAX_Q16) &&
            ((gains->kp_q16 > 0) || (gains->ki_q16 > 0));
+}
+
+bool RUNTIME_CONFIG_VALIDATE_MOTION_GAINS(const runtime_pi_gains_t *gains, int32_t kp_max_q16)
+{
+    return (gains != NULL) &&
+           in_range(gains->kp_q16, 1, kp_max_q16) &&
+           (gains->ki_q16 == 0);
 }
 
 bool RUNTIME_CONFIG_VALIDATE_LIMITS(const safety_limits_t *l)
@@ -149,7 +157,9 @@ bool RUNTIME_CONFIG_VALIDATE_LIMITS(const safety_limits_t *l)
         return false;
     }
 
-    if (l->min_angle_mdeg >= l->max_angle_mdeg)
+    /* Winkelgrenzen relativ zum Nullpunkt: der Nullpunkt (Sollwinkel) muss
+     * im erlaubten Band liegen, sonst startet die Stall-Erkennung nie. */
+    if ((l->min_angle_mdeg >= 0) || (l->max_angle_mdeg <= 0))
     {
         return false;
     }
@@ -162,6 +172,23 @@ bool RUNTIME_CONFIG_VALIDATE_LIMITS(const safety_limits_t *l)
     }
 
     return true;
+}
+
+bool RUNTIME_CONFIG_VALIDATE_ZERO_ANGLE(int32_t zero_angle_mdeg,
+                                        const safety_limits_t *limits)
+{
+    /* |zero|, |min|, |max| <= 360000: die Summen laufen nicht ueber. */
+    return (limits != NULL) &&
+           in_range(zero_angle_mdeg, -RUNTIME_CONFIG_MAX_ANGLE_ABS_MDEG,
+                    RUNTIME_CONFIG_MAX_ANGLE_ABS_MDEG) &&
+           in_range(limits->min_angle_mdeg, -RUNTIME_CONFIG_MAX_ANGLE_ABS_MDEG,
+                    RUNTIME_CONFIG_MAX_ANGLE_ABS_MDEG) &&
+           in_range(limits->max_angle_mdeg, -RUNTIME_CONFIG_MAX_ANGLE_ABS_MDEG,
+                    RUNTIME_CONFIG_MAX_ANGLE_ABS_MDEG) &&
+           in_range(zero_angle_mdeg + limits->min_angle_mdeg,
+                    -RUNTIME_CONFIG_MAX_ANGLE_ABS_MDEG, RUNTIME_CONFIG_MAX_ANGLE_ABS_MDEG) &&
+           in_range(zero_angle_mdeg + limits->max_angle_mdeg,
+                    -RUNTIME_CONFIG_MAX_ANGLE_ABS_MDEG, RUNTIME_CONFIG_MAX_ANGLE_ABS_MDEG);
 }
 
 bool RUNTIME_CONFIG_VALIDATE(const runtime_config_t *cfg)
@@ -183,9 +210,10 @@ bool RUNTIME_CONFIG_VALIDATE(const runtime_config_t *cfg)
     }
 
     return RUNTIME_CONFIG_VALIDATE_GAINS(&cfg->current_gains) &&
-           RUNTIME_CONFIG_VALIDATE_GAINS(&cfg->position_gains) &&
-           RUNTIME_CONFIG_VALIDATE_GAINS(&cfg->speed_gains) &&
-           RUNTIME_CONFIG_VALIDATE_LIMITS(&cfg->limits);
+           RUNTIME_CONFIG_VALIDATE_MOTION_GAINS(&cfg->stiffness_gains, MOTION_KP_I_MAX_Q16) &&
+           RUNTIME_CONFIG_VALIDATE_MOTION_GAINS(&cfg->damping_gains, MOTION_KD_MAX_Q16) &&
+           RUNTIME_CONFIG_VALIDATE_LIMITS(&cfg->limits) &&
+           RUNTIME_CONFIG_VALIDATE_ZERO_ANGLE(cfg->zero_angle_mdeg, &cfg->limits);
 }
 
 /* ------------------------------------------------------------------ */
@@ -248,10 +276,10 @@ void RUNTIME_CONFIG_SERIALIZE(const runtime_config_t *cfg, uint8_t *out)
 
     p = put_u32(p, (uint32_t)cfg->current_gains.kp_q16);
     p = put_u32(p, (uint32_t)cfg->current_gains.ki_q16);
-    p = put_u32(p, (uint32_t)cfg->position_gains.kp_q16);
-    p = put_u32(p, (uint32_t)cfg->position_gains.ki_q16);
-    p = put_u32(p, (uint32_t)cfg->speed_gains.kp_q16);
-    p = put_u32(p, (uint32_t)cfg->speed_gains.ki_q16);
+    p = put_u32(p, (uint32_t)cfg->stiffness_gains.kp_q16);
+    p = put_u32(p, (uint32_t)cfg->stiffness_gains.ki_q16);
+    p = put_u32(p, (uint32_t)cfg->damping_gains.kp_q16);
+    p = put_u32(p, (uint32_t)cfg->damping_gains.ki_q16);
 
     l = &cfg->limits;
     p = put_u32(p, (uint32_t)l->max_abs_current_mA);
@@ -264,11 +292,16 @@ void RUNTIME_CONFIG_SERIALIZE(const runtime_config_t *cfg, uint8_t *out)
     p = put_u32(p, (uint32_t)l->max_abs_velocity_mdps);
     p = put_u32(p, (uint32_t)l->limit_current_mA);
     p = put_u32(p, (uint32_t)l->limit_min_progress_mdeg);
-    p = put_u32(p, l->limit_stall_time_ms);
+    /* u16 ab Format 3; Werte ueber 0xFFFF sind ungueltig (VALIDATE_LIMITS)
+     * und werden gesaettigt, damit sie beim Laden abgelehnt werden. */
+    p = put_u16(p, (l->limit_stall_time_ms > 0xFFFFUL) ? (uint16_t)0xFFFFU
+                                                       : (uint16_t)l->limit_stall_time_ms);
     p = put_u16(p, l->overcurrent_confirm_samples);
     p = put_u16(p, l->motion_confirm_samples);
     *p++ = l->angle_source;
     *p++ = l->require_valid_flags;
+
+    (void)put_u32(p, (uint32_t)cfg->zero_angle_mdeg);
 }
 
 void RUNTIME_CONFIG_DESERIALIZE(const uint8_t *in, runtime_config_t *cfg)
@@ -290,10 +323,10 @@ void RUNTIME_CONFIG_DESERIALIZE(const uint8_t *in, runtime_config_t *cfg)
 
     p = get_i32(p, &cfg->current_gains.kp_q16);
     p = get_i32(p, &cfg->current_gains.ki_q16);
-    p = get_i32(p, &cfg->position_gains.kp_q16);
-    p = get_i32(p, &cfg->position_gains.ki_q16);
-    p = get_i32(p, &cfg->speed_gains.kp_q16);
-    p = get_i32(p, &cfg->speed_gains.ki_q16);
+    p = get_i32(p, &cfg->stiffness_gains.kp_q16);
+    p = get_i32(p, &cfg->stiffness_gains.ki_q16);
+    p = get_i32(p, &cfg->damping_gains.kp_q16);
+    p = get_i32(p, &cfg->damping_gains.ki_q16);
 
     l = &cfg->limits;
     p = get_i32(p, &l->max_abs_current_mA);
@@ -306,9 +339,15 @@ void RUNTIME_CONFIG_DESERIALIZE(const uint8_t *in, runtime_config_t *cfg)
     p = get_i32(p, &l->max_abs_velocity_mdps);
     p = get_i32(p, &l->limit_current_mA);
     p = get_i32(p, &l->limit_min_progress_mdeg);
-    p = get_u32(p, &l->limit_stall_time_ms);
+    {
+        uint16_t stall_time_ms;
+        p = get_u16(p, &stall_time_ms);
+        l->limit_stall_time_ms = stall_time_ms;
+    }
     p = get_u16(p, &l->overcurrent_confirm_samples);
     p = get_u16(p, &l->motion_confirm_samples);
     l->angle_source = *p++;
-    l->require_valid_flags = *p;
+    l->require_valid_flags = *p++;
+
+    (void)get_i32(p, &cfg->zero_angle_mdeg);
 }

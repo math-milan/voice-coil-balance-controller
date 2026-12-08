@@ -80,3 +80,7 @@ else()
 endif()
 
 add_test(NAME comm_frame_test COMMAND comm_frame_test)
+
+# motion_controller_test (Beobachter gegen observer_vector.h, Q16-Rampe) bindet
+# ueber sensor_controller.h die HAL-Header ein und laeuft daher nur mit dem
+# ARM-Compiler unter Renode: tests/renode/run_tests.ps1.

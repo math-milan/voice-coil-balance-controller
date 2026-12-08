@@ -44,6 +44,8 @@
 #include "hardware/gpio_pins.h"
 #include "common/error_handler.h"
 #include "common/adc_accumulator.h"
+#include "controllers/motion_timing_config.h"
+#include "hardware/motion_irq.h"
 
 /* TIM1 is defined in pwm.c. */
 extern TIM_HandleTypeDef htim1;
@@ -63,8 +65,10 @@ static void *current_context = NULL;
 volatile uint16_t adc_regular[4] = {0};
 volatile uint8_t adc_regular_ready = 0;
 
-/* Lueckenlose Erfassung: jede regulaere Wandlung wird in der ISR aufaddiert,
- * der Sensor-Controller holt die Blocksummen alle 10 ms ab. */
+/* Lueckenlose Erfassung: jede regulaere Wandlung wird in der ISR aufaddiert.
+ * Nach ADC_SAMPLES_PER_MOTION Samples schaltet die ISR den Puffer um und
+ * stoesst den Motion-Takt an (motion_irq.c); der Sensor-Controller holt dort
+ * den fertigen Block ab (C1/C2). */
 adc_accumulator_t adc_regular_acc;
 
 /* Last raw value of the injected PA7 conversion (shunt). Set in the ISR so the
@@ -186,7 +190,7 @@ void ADC_Acquisition_Init(void)
     /* ADC prescaler must be /6 for 12 MHz ADC clock at PCLK2=72 MHz. */
     __HAL_RCC_ADC_CONFIG(RCC_ADCPCLK2_DIV6);
 
-    ADC_ACC_INIT(&adc_regular_acc, adc_regular_sequence);
+    ADC_ACC_INIT(&adc_regular_acc, adc_regular_sequence, ADC_SAMPLES_PER_MOTION);
     ADC_DMA_Init();
     ADC1_Init_Custom();
 
@@ -246,10 +250,15 @@ void HAL_ADC_ConvCpltCallback(ADC_HandleTypeDef *hadc)
         const uint32_t now = DWT->CYCCNT;
 
         /* Schlank halten (10 kHz): 4 Additionen, keine Division. */
-        ADC_ACC_PUSH(&adc_regular_acc, adc_regular, now);
+        const bool block_done = ADC_ACC_PUSH(&adc_regular_acc, adc_regular, now);
+
         adc_regular_timestamp = now;
         adc_regular_sequence++;
         adc_regular_ready = 1;
+        if (block_done)
+        {
+            MOTION_IRQ_TRIGGER();
+        }
     }
 }
 

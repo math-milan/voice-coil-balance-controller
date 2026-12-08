@@ -17,8 +17,8 @@
  * Alle Funktionen nur aus dem Vordergrund aufrufen, nie aus einer ISR.
  *
  * Sicherheitsregeln:
- *   - Kalibrierung und Supervisor-Grenzen werden bei aktivem Antrieb
- *     abgelehnt (CONFIG_ERR_DRIVE_ACTIVE).
+ *   - Kalibrierung, Supervisor-Grenzen und Nullpunkt werden bei aktivem
+ *     Antrieb abgelehnt (CONFIG_ERR_DRIVE_ACTIVE).
  *   - PI-Verstaerkungen duerfen fuer das Tuning auch bei aktivem Antrieb
  *     geaendert werden; pi_set_gains() prueft den Ueberlaufschutz.
  *   - Motorfreigabe: CONFIG_MANAGER_MOTOR_RELEASE_ALLOWED().
@@ -33,6 +33,7 @@
 #include "common/config_store.h"
 #include "common/pi_controller.h"
 #include "common/runtime_config.h"
+#include "controllers/motion_controller.h"
 #include "controllers/supervisor_controller.h"
 #include "hardware/eeprom_24xx.h"
 
@@ -64,9 +65,10 @@ typedef struct
 {
     calibration_t *calibration[CAL_TYPE_COUNT][CONFIG_MANAGER_MAX_CAL_BINDINGS];
     pi_ctrl_t *current_pi;
-    pi_ctrl_t *position_pi;
-    pi_ctrl_t *speed_pi;
+    pi_ctrl_t *stiffness_gain;
+    pi_ctrl_t *damping_gain;
     supervisor_controller_t *supervisor;
+    motion_controller_t *motion;   /* Positionssollwert = Nullpunkt (optional) */
 } config_bindings_t;
 
 typedef struct
@@ -97,10 +99,16 @@ config_status_t CONFIG_MANAGER_BIND_CALIBRATION(config_manager_t *manager,
                                                 calibration_t *cal);
 void CONFIG_MANAGER_BIND_CONTROLLERS(config_manager_t *manager,
                                      pi_ctrl_t *current_pi,
-                                     pi_ctrl_t *position_pi,
-                                     pi_ctrl_t *speed_pi);
+                                     pi_ctrl_t *stiffness_gain,
+                                     pi_ctrl_t *damping_gain);
 void CONFIG_MANAGER_BIND_SUPERVISOR(config_manager_t *manager,
                                     supervisor_controller_t *supervisor);
+/* Optional: Der Nullpunkt wird bei APPLY/RESET/CONFIG_SET_ZERO_ANGLE als
+ * Positionssollwert und als Bezug der Haltestrom-Kennlinie dieses
+ * Motion-Controllers gesetzt. Nur binden, wenn die
+ * Applikation die Wippe auf dem Nullpunkt regelt (nicht im Versuchsbetrieb). */
+void CONFIG_MANAGER_BIND_ZERO_SETPOINT(config_manager_t *manager,
+                                       motion_controller_t *motion);
 
 /* Wendet den gesamten aktiven Snapshot auf alle gebundenen Komponenten an.
  * Schlaegt das Anwenden fehl (z.B. pi_set_gains), werden die Defaults
@@ -120,10 +128,16 @@ config_status_t CONFIG_RESET_TO_DEFAULTS(config_manager_t *manager);
 
 /* ---- Typisierte Setter/Getter ---- */
 config_status_t CONFIG_SET_CURRENT_GAINS(config_manager_t *manager, int32_t kp_q16, int32_t ki_q16);
-config_status_t CONFIG_SET_POSITION_GAINS(config_manager_t *manager, int32_t kp_q16, int32_t ki_q16);
-config_status_t CONFIG_SET_SPEED_GAINS(config_manager_t *manager, int32_t kp_q16, int32_t ki_q16);
+config_status_t CONFIG_SET_STIFFNESS_GAINS(config_manager_t *manager, int32_t kp_q16, int32_t ki_q16);
+config_status_t CONFIG_SET_DAMPING_GAINS(config_manager_t *manager, int32_t kp_q16, int32_t ki_q16);
 config_status_t CONFIG_SET_CALIBRATION(config_manager_t *manager, calibration_id_t id, int32_t slope_q12, int32_t offset);
+/* Winkelgrenzen in limits relativ zum Nullpunkt (min < 0 < max). */
 config_status_t CONFIG_SET_SAFETY_LIMITS(config_manager_t *manager, const safety_limits_t *limits);
+/* Nullpunkt (Sollwinkel, absoluter kalibrierter Winkel in mdeg): verschiebt
+ * das Supervisor-Band und den gebundenen Positionssollwert. Ungespeichert;
+ * persistent erst mit CONFIG_SAVE (application/zero_point_setup.h). */
+config_status_t CONFIG_SET_ZERO_ANGLE(config_manager_t *manager, int32_t zero_angle_mdeg);
+int32_t CONFIG_GET_ZERO_ANGLE(const config_manager_t *manager);
 config_status_t CONFIG_GET(const config_manager_t *manager, runtime_config_t *out);
 
 /* Speichert den aktiven Snapshot. Ohne Aenderung kein Schreibzugriff. */

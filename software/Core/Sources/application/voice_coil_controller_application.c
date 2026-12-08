@@ -4,17 +4,24 @@
 
 #include "common/error_handler.h"
 #include "hardware/adc_acquisition.h"
+#include "hardware/motion_irq.h"
 #include "hardware/led.h"
 #include "hardware/pwm.h"
 #include "comm/comm.h"
 #include "controllers/comm_config_service.h"
+#include "controllers/motion_timing_config.h"
 
-#define MOTION_INITIAL_POSITION_SETPOINT_MDEG 46000
 #define SENSOR_STARTUP_TIMEOUT_MS 3000U
-#define SCHEDULER_CLOCK_HZ 72000000U
-#define MOTION_RESPONSE_DEADLINE_TICKS (SCHEDULER_CLOCK_HZ / SENSOR_CONTROLLER_MOTION_SAMPLE_RATE_HZ)
-#define MOTION_WCET_BUDGET_TICKS (SCHEDULER_CLOCK_HZ / 2000U)
+#define SCHEDULER_CLOCK_HZ MOTION_CPU_CLOCK_HZ
+/* Supervisor bleibt periodisch im Monitortakt (100 Hz), damit die
+ * Bestaetigungszaehler (SUPERVISOR_*_CONFIRM_SAMPLES) ihre Bedeutung behalten. */
+#define SUPERVISOR_PERIOD_TICKS MONITOR_PERIOD_TICKS
+#define SUPERVISOR_WCET_BUDGET_TICKS (SCHEDULER_CLOCK_HZ / 2000U)
 #define TELEMETRY_SERVICE_PERIOD_TICKS (SCHEDULER_CLOCK_HZ / 1000U)
+#define TELEMETRY_WCET_BUDGET_TICKS (SCHEDULER_CLOCK_HZ / 2000U)
+/* Vordergrund-Schleife: regelt nicht mehr (Motion im Interrupt). Ein
+ * Ueberschreiten wird nur gezaehlt (foreground_loop_overruns), nicht
+ * abgeschaltet (docs/arbeitspaket-bandbreite-5x-code.md C2/C6). */
 #define FOREGROUND_LOOP_BUDGET_TICKS (SCHEDULER_CLOCK_HZ / 500U)
 #define STATUS_LED_BLINK_HALF_PERIOD_MS 250U
 
@@ -26,10 +33,15 @@
  * Anschlag auf und die Wippe schoss nach dem Losreissen nach oben.
  */
 #define LIFTOFF_START_CURRENT_MA           0
-#define LIFTOFF_RAMP_CENTI_MA_PER_SAMPLE   20      /* 0.2 mA je 10 ms = 20 mA/s */
+#define LIFTOFF_RAMP_MA_PER_S              20      /* Stromrampe, unabhaengig vom Takt */
+#define LIFTOFF_RAMP_CENTI_MA_PER_SAMPLE   ((LIFTOFF_RAMP_MA_PER_S * 100) / (int32_t)MOTION_FS_HZ)
 #define LIFTOFF_MAX_CURRENT_MA             150     /* kein Abheben bis hier -> Fehler */
 #define LIFTOFF_DETECT_ANGLE_MDEG          150     /* Rohwinkel ueber Ruhewinkel */
-#define LIFTOFF_DETECT_VELOCITY_MDPS       1000    /* oder Bewegung nach oben */
+#define LIFTOFF_DETECT_VELOCITY_MDPS       1000    /* oder Bewegung nach oben (Monitorpfad) */
+
+#if ((LIFTOFF_RAMP_MA_PER_S * 100) % MOTION_FS_HZ) != 0
+#error "LIFTOFF_RAMP_MA_PER_S * 100 must be a multiple of MOTION_FS_HZ (0.01 mA steps)"
+#endif
 
 enum
 {
@@ -65,6 +77,8 @@ static void motor_motion_task(void *context, uint32_t sequence, uint32_t missed)
 static void motor_telemetry_task(void *context, uint32_t sequence, uint32_t missed);
 static void motor_record_loop_time(voice_coil_controller_application_t *inst,
                                    uint32_t loop_start);
+static void motor_motion_irq(void *context);
+static void motor_enter_error(voice_coil_controller_application_t *inst);
 
 typedef void (*state_maschine_update_t)(voice_coil_controller_application_t *);
 
@@ -85,10 +99,20 @@ static void motor_controller_disable(voice_coil_controller_application_t *inst)
     Set_HalfBridge2_Duty(0U);
 }
 
+/* Fehler: zuerst den Zustand setzen, dann abschalten. Der Motion-Interrupt
+ * kann den Vordergrund jederzeit unterbrechen und gibt den Strom nur in
+ * LIFTOFF/RUN frei. */
+static void motor_enter_error(voice_coil_controller_application_t *inst)
+{
+    inst->state = CTR_ERROR;
+    __asm__ volatile ("" ::: "memory");
+    motor_controller_disable(inst);
+}
+
 static bool motor_controller_sensors_ready(const sensor_data_t *sensors)
 {
-    return sensors->angle_valid && sensors->encoder1_valid && sensors->current_valid && sensors->vbus_valid &&
-           sensors->mosfet_temperature_valid;
+    return sensors->angle_valid && sensors->angle_raw_valid && sensors->encoder1_valid &&
+           sensors->current_valid && sensors->vbus_valid && sensors->mosfet_temperature_valid;
 }
 
 static uint32_t scheduler_clock(void *context)
@@ -100,13 +124,23 @@ static uint32_t scheduler_clock(void *context)
 static void motor_supervisor_task(void *context, uint32_t sequence, uint32_t missed)
 {
     voice_coil_controller_application_t *inst = (voice_coil_controller_application_t *)context;
+    /* Erst den Schnappschuss, dann die Uhr lesen: ein Motion-Interrupt
+     * dazwischen macht die Zeitstempel nur juenger, nie "zukuenftig". */
     const sensor_data_t sensors = SENSOR_CONTROLLER_GET_DATA(&inst->sensor);
-    const uint32_t sample_age = DWT->CYCCNT - sensors.adc_sample_timestamp;
+    const uint32_t now = DWT->CYCCNT;
+    const uint32_t monitor_age = now - sensors.monitor_sample_timestamp;
+    const uint32_t motion_age = now - sensors.adc_sample_timestamp;
+    const bool motion_stalled = motion_age > MOTION_STALL_TIMEOUT_TICKS;
 
     (void)sequence;
-    if (SUPERVISOR_CONTROLLER_UPDATE(&inst->supervisor, ((missed == 0U) && (sample_age < (2U * MOTION_RESPONSE_DEADLINE_TICKS))) ? &sensors : NULL))
+    if (motion_stalled)
     {
-        motor_controller_disable(inst);
+        inst->motion_stall_count++;
+    }
+    SUPERVISOR_CONTROLLER_SET_MOTION_STALLED(&inst->supervisor, motion_stalled);
+    if (SUPERVISOR_CONTROLLER_UPDATE(&inst->supervisor,
+                                     ((missed == 0U) && (monitor_age < (2U * MONITOR_PERIOD_TICKS))) ? &sensors : NULL))
+    {
         /* Waehrend der Initialisierung (Sensoren liefern noch keine gueltigen
          * Werte, z.B. erste TMP102-Messung) bleibt der Trip nur gelatcht; der
          * Antrieb ist aus. SUPERVISOR_CONTROLLER_RESET beim Uebergang nach
@@ -115,43 +149,40 @@ static void motor_supervisor_task(void *context, uint32_t sequence, uint32_t mis
         {
             inst->state = CTR_ERROR;
         }
+        motor_controller_disable(inst);
     }
 }
 
+/* Motion-Takt (MOTION_FS_HZ) im Motion-Interrupt: Startmodus und Regelung.
+ * Setzt den Zustand nur LIFTOFF -> RUN oder -> ERROR. */
 static void motor_motion_task(void *context, uint32_t sequence, uint32_t missed)
 {
     voice_coil_controller_application_t *inst = (voice_coil_controller_application_t *)context;
-    const sensor_data_t sensors = SENSOR_CONTROLLER_GET_DATA(&inst->sensor);
+    const sensor_data_t *sensors = &inst->sensor.data;
+    const voice_coil_controller_state_t state = inst->state;
 
-    if (missed != 0U)
-    {
-        motor_controller_disable(inst);
-        inst->state = CTR_ERROR;
-        return;
-    }
-    if (((inst->state != CTR_RUN) && (inst->state != CTR_LIFTOFF)) ||
-        (sensors.motion_sample_sequence != sequence) ||
-        !motor_controller_sensors_ready(&sensors))
+    (void)sequence;
+    if ((state != CTR_RUN) && (state != CTR_LIFTOFF))
     {
         return;
     }
-
-    if (inst->state == CTR_LIFTOFF)
+    if ((missed != 0U) || !motor_controller_sensors_ready(sensors) ||
+        SUPERVISOR_CONTROLLER_IS_TRIPPED(&inst->supervisor))
     {
-        const int32_t raw_angle = SENSOR_CONTROLLER_GET_RAW_ANGLE_MDEG(&inst->sensor);
+        motor_enter_error(inst);
+        return;
+    }
+
+    if (state == CTR_LIFTOFF)
+    {
+        const int32_t raw_angle = sensors->angle_raw_mdeg;
         const int32_t current_mA = inst->liftoff_current_centi_mA / 100;
 
-        if (SUPERVISOR_CONTROLLER_IS_TRIPPED(&inst->supervisor))
-        {
-            motor_controller_disable(inst);
-            inst->state = CTR_ERROR;
-            return;
-        }
         if (((raw_angle - inst->liftoff_rest_angle_mdeg) > LIFTOFF_DETECT_ANGLE_MDEG) ||
-            (sensors.angle_velocity_mdps > LIFTOFF_DETECT_VELOCITY_MDPS))
+            (sensors->angle_velocity_mdps > LIFTOFF_DETECT_VELOCITY_MDPS))
         {
             /* Abgehoben: stetige Uebergabe an den Motion-Controller. */
-            MOTION_CONTROLLER_START_FROM_CURRENT(&inst->motion, sensors.angle_mdeg, current_mA);
+            MOTION_CONTROLLER_START_FROM_CURRENT(&inst->motion, raw_angle, current_mA);
             inst->state = CTR_RUN;
             /* weiter unten im selben Takt regeln */
         }
@@ -160,33 +191,46 @@ static void motor_motion_task(void *context, uint32_t sequence, uint32_t missed)
             inst->liftoff_current_centi_mA += LIFTOFF_RAMP_CENTI_MA_PER_SAMPLE;
             if ((inst->liftoff_current_centi_mA / 100) > LIFTOFF_MAX_CURRENT_MA)
             {
-                motor_controller_disable(inst);
-                inst->state = CTR_ERROR;
+                motor_enter_error(inst);
                 return;
             }
             /* Supervisor-Sollwert = Ruhewinkel: liegt er ausserhalb [MIN, MAX],
              * gilt das als gewollter Anlauf vom Anschlag (keine LIMIT_STALL-
              * Ueberwachung). Ueberstrom-, Spannungs- und Temperaturpruefung
              * bleiben aktiv; die Stromgrenze oben begrenzt das Andruecken. */
-            SUPERVISOR_CONTROLLER_SET_POSITION_SETPOINT(&inst->supervisor, sensors.angle_mdeg);
+            SUPERVISOR_CONTROLLER_SET_POSITION_SETPOINT(&inst->supervisor, sensors->angle_mdeg);
             CURRENT_CONTROLLER_SET_CURRENT_INT_32(&inst->current, inst->liftoff_current_centi_mA / 100);
             CURRENT_CONTROLLER_ENABLE(&inst->current, true);
             return;
         }
     }
 
-    if (SUPERVISOR_CONTROLLER_IS_TRIPPED(&inst->supervisor) ||
-        !MOTION_CONTROLLER_UPDATE(&inst->motion, &sensors))
+    if (!MOTION_CONTROLLER_UPDATE(&inst->motion, sensors))
     {
-        motor_controller_disable(inst);
-        inst->state = CTR_ERROR;
+        motor_enter_error(inst);
         return;
     }
 
     SUPERVISOR_CONTROLLER_SET_POSITION_SETPOINT(&inst->supervisor,
-                                                inst->motion.position_setpoint_mdeg);
+                                                inst->motion.diag.position_setpoint_mdeg);
     CURRENT_CONTROLLER_SET_CURRENT_INT_32(&inst->current, inst->motion.current_setpoint_mA);
     CURRENT_CONTROLLER_ENABLE(&inst->current, true);
+}
+
+/* Motion-Interrupt (motion_irq.c, MOTION_IRQ_PRIORITY): von der ADC-ISR nach
+ * jedem fertigen Block (ADC_SAMPLES_PER_MOTION Samples) angestossen. */
+static void motor_motion_irq(void *context)
+{
+    voice_coil_controller_application_t *inst = (voice_coil_controller_application_t *)context;
+
+    if (!SENSOR_CONTROLLER_MOTION_UPDATE(&inst->sensor))
+    {
+        return;
+    }
+    (void)TASK_SCHEDULER_NOTIFY_EVENT_ISR(&inst->scheduler, MOTOR_TASK_MOTION,
+                                         inst->sensor.data.motion_sample_sequence,
+                                         inst->sensor.data.adc_sample_timestamp);
+    (void)TASK_SCHEDULER_DISPATCH_ISR(&inst->scheduler, MOTOR_TASK_MOTION, DWT->CYCCNT);
 }
 
 static void motor_telemetry_task(void *context, uint32_t sequence, uint32_t missed)
@@ -196,7 +240,8 @@ static void motor_telemetry_task(void *context, uint32_t sequence, uint32_t miss
     (void)sequence;
     (void)missed;
     COMM_TELEMETRY_UPDATE(&inst->sensor.data, &inst->motion, &inst->current,
-                          &inst->supervisor);
+                          &inst->supervisor,
+                          inst->scheduler.tasks[MOTOR_TASK_MOTION].max_execution_ticks);
     COMM_CONFIG_SERVICE_PROCESS(&inst->config);
 }
 
@@ -210,9 +255,8 @@ static void motor_record_loop_time(voice_coil_controller_application_t *inst, ui
     }
     if (elapsed > FOREGROUND_LOOP_BUDGET_TICKS)
     {
+        /* Nur Warnung: die Regelung laeuft im Motion-Interrupt weiter. */
         inst->foreground_loop_overruns++;
-        motor_controller_disable(inst);
-        inst->state = CTR_ERROR;
     }
 }
 
@@ -230,8 +274,7 @@ static void motor_controller_update_initiated(voice_coil_controller_application_
      * (EEPROM-Fehler werden nicht verborgen). */
     if (!CONFIG_MANAGER_MOTOR_RELEASE_ALLOWED(&inst->config))
     {
-        motor_controller_disable(inst);
-        inst->state = CTR_ERROR;
+        motor_enter_error(inst);
         return;
     }
 
@@ -269,8 +312,7 @@ static void motor_controller_update_initiated(voice_coil_controller_application_
 
     if ((HAL_GetTick() - inst->startup_tick) >= SENSOR_STARTUP_TIMEOUT_MS)
     {
-        motor_controller_disable(inst);
-        inst->state = CTR_ERROR;
+        motor_enter_error(inst);
         Error_Handler(ERROR_INIT_TIME_OUT);
     }
 }
@@ -289,8 +331,7 @@ static void motor_controller_update_liftoff(voice_coil_controller_application_t 
 
     if (SUPERVISOR_CONTROLLER_IS_TRIPPED(&inst->supervisor) || !motor_controller_sensors_ready(&sensors))
     {
-        motor_controller_disable(inst);
-        inst->state = CTR_ERROR;
+        motor_enter_error(inst);
     }
 }
 
@@ -300,8 +341,7 @@ static void motor_controller_update_run(voice_coil_controller_application_t *ins
 
     if (SUPERVISOR_CONTROLLER_IS_TRIPPED(&inst->supervisor) || !motor_controller_sensors_ready(&sensors))
     {
-        motor_controller_disable(inst);
-        inst->state = CTR_ERROR;
+        motor_enter_error(inst);
     }
 }
 
@@ -323,6 +363,7 @@ bool VOICE_COIL_CONTROLLER_APPLICATION_INIT(voice_coil_controller_application_t 
     inst->startup_tick = HAL_GetTick();
     inst->foreground_loop_max_ticks = 0U;
     inst->foreground_loop_overruns = 0U;
+    inst->motion_stall_count = 0U;
 
     CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
     DWT->CYCCNT = 0U;
@@ -358,7 +399,9 @@ bool VOICE_COIL_CONTROLLER_APPLICATION_INIT(voice_coil_controller_application_t 
         Error_Handler(ERROR_CONTROLLER_INIT);
         return false;
     }
-    MOTION_CONTROLLER_SET_POSITION_SETPOINT(&inst->motion, MOTION_INITIAL_POSITION_SETPOINT_MDEG);
+    /* Positionssollwert = Nullpunkt aus dem EEPROM (runtime_config_t.
+     * zero_angle_mdeg); gesetzt von CONFIG_MANAGER_APPLY ueber die Bindung
+     * CONFIG_MANAGER_BIND_ZERO_SETPOINT unten. */
 
     {
         const calibration_id_t angle_cal =
@@ -370,12 +413,14 @@ bool VOICE_COIL_CONTROLLER_APPLICATION_INIT(voice_coil_controller_application_t 
         (void)CONFIG_MANAGER_BIND_CALIBRATION(&inst->config, CAL_TYPE_VBUS, &inst->sensor.vbus.cal);
         (void)CONFIG_MANAGER_BIND_CALIBRATION(&inst->config, CAL_TYPE_CURRENT, &inst->current.cal);
         CONFIG_MANAGER_BIND_CONTROLLERS(&inst->config, &inst->current.pi,
-                                        &inst->motion.position_pi, &inst->motion.speed_pi);
+                                        &inst->motion.stiffness_gain, &inst->motion.damping_gain);
         CONFIG_MANAGER_BIND_SUPERVISOR(&inst->config, &inst->supervisor);
+        CONFIG_MANAGER_BIND_ZERO_SETPOINT(&inst->config, &inst->motion);
 
         /* Antrieb ist noch aus; Fehler fuehren zu Defaults + gesperrter Freigabe. */
         (void)CONFIG_MANAGER_APPLY(&inst->config);
     }
+    ZERO_POINT_SETUP_INIT(&inst->zero_setup, &inst->config);
 
     if (!COMM_INIT())
     {
@@ -398,20 +443,20 @@ bool VOICE_COIL_CONTROLLER_APPLICATION_INIT(voice_coil_controller_application_t 
             .execution_context = TASK_SCHEDULER_CONTEXT_FOREGROUND,
             .priority = TASK_SCHEDULER_PRIORITY_CRITICAL,
             .input_rate_hz = 0U,
-            .period_ticks = MOTION_RESPONSE_DEADLINE_TICKS,
-            .response_deadline_ticks = MOTION_RESPONSE_DEADLINE_TICKS,
-            .wcet_budget_ticks = MOTION_WCET_BUDGET_TICKS,
+            .period_ticks = SUPERVISOR_PERIOD_TICKS,
+            .response_deadline_ticks = SUPERVISOR_PERIOD_TICKS,
+            .wcet_budget_ticks = SUPERVISOR_WCET_BUDGET_TICKS,
             .initial_sequence = 0U,
         };
         const task_scheduler_task_config_t motion_task = {
             .run = motor_motion_task,
             .context = inst,
             .trigger = TASK_SCHEDULER_EVENT,
-            .execution_context = TASK_SCHEDULER_CONTEXT_FOREGROUND,
+            .execution_context = TASK_SCHEDULER_CONTEXT_ISR,
             .priority = TASK_SCHEDULER_PRIORITY_CONTROL,
             .input_rate_hz = SENSOR_CONTROLLER_MOTION_SAMPLE_RATE_HZ,
             .period_ticks = 0U,
-            .response_deadline_ticks = MOTION_RESPONSE_DEADLINE_TICKS,
+            .response_deadline_ticks = MOTION_PERIOD_TICKS,
             .wcet_budget_ticks = MOTION_WCET_BUDGET_TICKS,
             .initial_sequence = inst->sensor.data.motion_sample_sequence,
         };
@@ -424,7 +469,7 @@ bool VOICE_COIL_CONTROLLER_APPLICATION_INIT(voice_coil_controller_application_t 
             .input_rate_hz = 0U,
             .period_ticks = TELEMETRY_SERVICE_PERIOD_TICKS,
             .response_deadline_ticks = 3U * TELEMETRY_SERVICE_PERIOD_TICKS,
-            .wcet_budget_ticks = MOTION_WCET_BUDGET_TICKS,
+            .wcet_budget_ticks = TELEMETRY_WCET_BUDGET_TICKS,
             .initial_sequence = 0U,
         };
 
@@ -437,10 +482,12 @@ bool VOICE_COIL_CONTROLLER_APPLICATION_INIT(voice_coil_controller_application_t 
         }
     }
 
+    /* Motion-Interrupt vor dem ADC-Start registrieren: der erste fertige
+     * Block stoesst ihn bereits an. */
+    MOTION_IRQ_INIT(motor_motion_irq, inst);
     ADC_Acquisition_Start();
     Motor_PWM_Start();
 
-    inst->scheduled_motion_sequence = inst->sensor.data.motion_sample_sequence;
     inst->startup_tick = HAL_GetTick();
     inst->initialized = true;
 
@@ -480,15 +527,9 @@ void VOICE_COIL_CONTROLLER_APPLICATION_UPDATE(voice_coil_controller_application_
     motor_update_status_led(inst);
 
     loop_start = DWT->CYCCNT;
+    SENSOR_CONTROLLER_SET_ZERO_ANGLE(&inst->sensor, CONFIG_GET_ZERO_ANGLE(&inst->config));
     SENSOR_CONTROLLER_UPDATE(&inst->sensor);
 
-    if (inst->sensor.data.motion_sample_sequence != inst->scheduled_motion_sequence)
-    {
-        inst->scheduled_motion_sequence = inst->sensor.data.motion_sample_sequence;
-        (void)TASK_SCHEDULER_NOTIFY_EVENT_ISR(&inst->scheduler, MOTOR_TASK_MOTION,
-                                             inst->scheduled_motion_sequence,
-                                             inst->sensor.data.adc_sample_timestamp);
-    }
     (void)TASK_SCHEDULER_RUN_ONE(&inst->scheduler, DWT->CYCCNT);
 
     if ((inst->scheduler.tasks[MOTOR_TASK_SUPERVISOR].missed_deadlines != 0U) ||
@@ -496,8 +537,9 @@ void VOICE_COIL_CONTROLLER_APPLICATION_UPDATE(voice_coil_controller_application_
         (inst->scheduler.tasks[MOTOR_TASK_MOTION].missed_deadlines != 0U) ||
         (inst->scheduler.tasks[MOTOR_TASK_MOTION].wcet_overruns != 0U))
     {
-        motor_controller_disable(inst);
-        inst->state = CTR_ERROR;
+        /* Motion im Interrupt: Deadline (MOTION_PERIOD_TICKS ab Blockende) und
+         * WCET (MOTION_WCET_BUDGET_US) sind echte Echtzeitfehler. */
+        motor_enter_error(inst);
     }
 
     if (TASK_SCHEDULER_HAS_READY(&inst->scheduler, DWT->CYCCNT,
@@ -509,8 +551,7 @@ void VOICE_COIL_CONTROLLER_APPLICATION_UPDATE(voice_coil_controller_application_
 
     if ((unsigned int)inst->state >= (sizeof(state_maschine_update_func) / sizeof(state_maschine_update_func[0])))
     {
-        motor_controller_disable(inst);
-        inst->state = CTR_ERROR;
+        motor_enter_error(inst);
         motor_record_loop_time(inst, loop_start);
         return;
     }
